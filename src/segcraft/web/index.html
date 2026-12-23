@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SegCraft</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%231e64ff' d='M0 0h9L5 16H0z'/%3E%3Cpath fill='%2346a046' d='M10 0h6v16H6z'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#f6f7f9, #14161a);
+    --card: light-dark(#ffffff, #1d2026);
+    --line: light-dark(#d5d9e0, #343943);
+    --text: light-dark(#16181d, #eceef2);
+    --quiet: light-dark(#5b6270, #a0a7b5);
+    --accent: light-dark(#1a56db, #7aa7ff);
+    --on-accent: light-dark(#ffffff, #0d1a33);
+    --bad: light-dark(#b42318, #ff9b90);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; display: grid; gap: 20px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+  h1 { font-size: 24px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  p { margin: 0; }
+  .quiet { color: var(--quiet); font-size: 14px; }
+  .bad { color: var(--bad); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  .drop { display: block; border: 2px dashed var(--line); border-radius: 8px; padding: 28px 16px; text-align: center; cursor: pointer; }
+  .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); }
+  .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .drop strong { color: var(--accent); }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 16px; }
+  .field { display: grid; gap: 4px; align-content: start; font-weight: 600; font-size: 14px; }
+  .field .quiet { font-weight: 400; }
+  input[type=url], input[type=number], select { font: inherit; font-weight: 400; color: inherit; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; width: 100%; }
+  button, .button { font: inherit; font-weight: 600; border: 1px solid var(--line); border-radius: 6px; padding: 9px 16px; background: transparent; color: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  progress { width: 100%; height: 10px; accent-color: var(--accent); }
+  canvas { width: 100%; border-radius: 8px; background: #000; display: block; }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin: 10px 0; }
+  .result { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 20px; }
+  .result > *, .drop, #current { min-width: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 8px; border: 1px solid var(--line); }
+  .thumbs { display: flex; gap: 8px; overflow-x: auto; padding: 4px; }
+  .thumbs button { padding: 2px; flex: none; }
+  .thumbs img { height: 56px; display: block; border-radius: 3px; }
+  .thumbs [aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  li button:first-child { flex: 1; text-align: left; border: 0; padding: 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { .result { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>SegCraft</h1>
+    <p id="computer" class="quiet"></p>
+  </header>
+
+  <form id="form" class="card">
+    <label id="drop" class="drop">
+      <input id="files" type="file" name="uploads" multiple accept="image/*,video/*">
+      <span id="chosen"><strong>Choose pictures or a video</strong>, or drop them here</span>
+    </label>
+    <div class="fields">
+      <label class="field">Or paste a video link
+        <input id="link" type="url" name="link" placeholder="https://">
+      </label>
+      <label class="field">Model
+        <select id="model" name="model"></select>
+        <span id="about" class="quiet"></span>
+      </label>
+      <label class="field">Stop after (seconds of video)
+        <input type="number" name="max_seconds" min="1" step="1" value="20" placeholder="whole video">
+      </label>
+      <label class="field">Use every Nth video frame
+        <input type="number" name="every" min="1" step="1" value="1">
+      </label>
+    </div>
+    <div class="row" style="margin-top:18px">
+      <button id="start" class="main" type="submit">Start</button>
+      <span id="problem" class="bad" role="alert"></span>
+    </div>
+  </form>
+
+  <section id="current" class="card" hidden aria-labelledby="title">
+    <h2 id="title"></h2>
+    <div id="running">
+      <p id="status" role="status"></p>
+      <progress id="bar" max="100"></progress>
+      <div class="row" style="margin-top:12px"><button id="stop" type="button">Stop</button></div>
+    </div>
+    <p id="error" class="bad" hidden></p>
+    <div id="result" class="result" hidden>
+      <div>
+        <canvas id="view" role="img" aria-label="Original on the left of the slider, result on the right"></canvas>
+        <input id="slider" type="range" min="0" max="100" value="50" aria-label="Move between original and result">
+        <div class="row">
+          <button id="play" type="button">Pause</button>
+          <a id="save" class="button" download>Download</a>
+          <a id="all" class="button" download>Download everything</a>
+        </div>
+        <div id="thumbs" class="thumbs"></div>
+      </div>
+      <div>
+        <table><tbody id="classes"></tbody></table>
+        <p id="facts" class="quiet" style="margin-top:12px"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="history" class="card" hidden>
+    <h2>Recent</h2>
+    <ul id="recent"></ul>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const make = (tag, values = {}, ...children) => { const node = Object.assign(document.createElement(tag), values); node.append(...children); return node; };
+const path = name => name.split('/').map(encodeURIComponent).join('/');
+let models = [], shown = null, player = null, timer = null, painter = 0;
+
+async function ask(address, options) {
+  const response = await fetch(address, options);
+  const body = await response.json().catch(() => ({}));
+  if (response.ok) return body;
+  const reason = body.message ? [body.message, body.hint].filter(Boolean).join(' ') : `The server answered ${response.status}.`;
+  throw Object.assign(new Error(reason), { status: response.status });
+}
+
+/* ---------- choosing ---------- */
+$('files').addEventListener('change', describeFiles);
+for (const kind of ['dragenter', 'dragover', 'dragleave', 'drop'])
+  $('drop').addEventListener(kind, event => { event.preventDefault(); $('drop').classList.toggle('over', kind.startsWith('dragenter') || kind === 'dragover'); });
+$('drop').addEventListener('drop', event => { if (event.dataTransfer.files.length) { $('files').files = event.dataTransfer.files; describeFiles(); } });
+$('link').addEventListener('input', () => { if ($('link').value) { $('files').value = ''; describeFiles(); } });
+
+function describeFiles() {
+  const files = [...$('files').files];
+  if (files.length) $('link').value = '';
+  $('chosen').replaceChildren(...(files.length
+    ? [make('strong', { textContent: files.length === 1 ? files[0].name : `${files.length} files` }), ' selected']
+    : [make('strong', { textContent: 'Choose pictures or a video' }), ', or drop them here']));
+}
+
+$('model').addEventListener('change', describeModel);
+function describeModel() {
+  const model = models.find(item => item.name === $('model').value);
+  if (!model) return;
+  const use = model.commercial === true ? `${model.license} weights, commercial use allowed.` : model.commercial === false ? 'Weights for research only.' : '';
+  $('about').textContent = `${model.about}. ${use}`;
+}
+
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('problem').textContent = '';
+  $('start').disabled = true;
+  const data = new FormData($('form'));
+  for (const name of ['max_seconds', 'every']) if (!data.get(name)) data.delete(name);
+  if (!$('files').files.length) data.delete('uploads');
+  try {
+    const { id } = await ask('/api/jobs', { method: 'POST', body: data });
+    open(id);
+  } catch (error) {
+    $('problem').textContent = error.message;
+    $('start').disabled = false;
+  }
+});
+
+/* ---------- one job ---------- */
+function open(id) {
+  close();
+  shown = id;
+  location.hash = id;
+  $('current').hidden = false;
+  $('result').hidden = $('error').hidden = true;
+  $('running').hidden = false;
+  follow(id);
+}
+
+function close() {
+  clearTimeout(timer);
+  cancelAnimationFrame(painter);
+  if (player) { player.removeAttribute('src'); player.load(); player = null; } /* lets go of the file, so it can be deleted */
+  shown = null;
+  $('current').hidden = true;
+}
+
+async function follow(id) {
+  let job;
+  try {
+    job = await ask(`/api/jobs/${id}`);
+  } catch (error) {
+    if (id !== shown) return;
+    if (error.status === 404) { close(); history.replaceState(null, '', location.pathname); return; }
+    $('status').textContent = 'The connection was lost. Trying again.';
+    timer = setTimeout(() => follow(id), 2000);
+    return;
+  }
+  if (id !== shown) return;
+  $('title').textContent = job.title;
+  const active = ['queued', 'running', 'canceling'].includes(job.status);
+  $('running').hidden = !active;
+  $('start').disabled = active;
+  if (active) {
+    const step = job.progress || {};
+    const stage = job.status === 'canceling' ? 'Stopping' : (step.stage || 'starting').replace(/^./, letter => letter.toUpperCase());
+    $('status').textContent = step.done && job.status === 'running' ? `${stage}: ${step.done}${step.total ? ` of ${step.total}` : ''}` : `${stage}...`;
+    if (step.percent == null) $('bar').removeAttribute('value'); else $('bar').value = step.percent;
+    $('stop').disabled = job.status === 'canceling';
+    timer = setTimeout(() => follow(id), 700);
+    return;
+  }
+  if (job.status === 'completed') showResult(job);
+  else {
+    const reason = job.error || {};
+    $('error').hidden = false;
+    $('error').textContent = job.status === 'canceled' ? 'Stopped.' : [reason.message, reason.hint].filter(Boolean).join(' ');
+  }
+  showRecent();
+}
+
+$('stop').addEventListener('click', async () => {
+  $('stop').disabled = true;
+  try { await ask(`/api/jobs/${shown}/stop`, { method: 'POST' }); }
+  catch (error) { $('status').textContent = error.message; $('stop').disabled = false; }
+});
+
+/* ---------- before and after ---------- */
+function showResult(job) {
+  const base = `/api/jobs/${job.id}/files/`;
+  const { summary } = job;
+  $('result').hidden = false;
+  $('all').href = `/api/jobs/${job.id}/results.zip`;
+  $('classes').replaceChildren(...summary.classes.slice(0, 14).map(row => make('tr', {},
+    make('td', {}, make('span', { className: 'swatch', style: `background:${row.color}` }), row.name.replaceAll('_', ' ')),
+    make('td', { textContent: `${row.percent.toFixed(1)}%` }))));
+  const hidden = summary.classes.length - 14;
+  const count = summary.frames ? `${summary.frames} frames` : `${summary.images} ${summary.images === 1 ? 'picture' : 'pictures'}`;
+  $('facts').textContent = `${hidden > 0 ? `${hidden} smaller classes are in the summary file. ` : ''}${count} in ${summary.seconds} s on ${summary.device.startsWith('cuda') ? 'the GPU' : 'the CPU'}.` +
+    (summary.model.commercial === false ? ' These weights are for research only.' : '');
+  $('thumbs').replaceChildren();
+  $('play').hidden = summary.kind !== 'video';
+  if (summary.kind === 'video') showVideo(base); else showPictures(job, base);
+}
+
+function showVideo(base) {
+  const both = player = make('video', { src: `${base}comparison.mp4`, muted: true, loop: true, playsInline: true });
+  $('save').textContent = 'Download video';
+  $('save').href = `${base}overlay.mp4?download=true`;
+  $('play').textContent = 'Pause';
+  $('play').onclick = () => { both.paused ? both.play() : both.pause(); $('play').textContent = both.paused ? 'Play' : 'Pause'; };
+  both.addEventListener('loadeddata', () => {
+    const wide = both.videoWidth / 2, high = both.videoHeight;
+    animate(wide, high, (pen, cut) => {
+      pen.drawImage(both, 0, 0, cut, high, 0, 0, cut, high);
+      pen.drawImage(both, wide + cut, 0, wide - cut, high, cut, 0, wide - cut, high);
+    });
+    both.play().catch(() => { $('play').textContent = 'Play'; });
+  });
+}
+
+function showPictures(job, base) {
+  const results = job.files.filter(name => name.startsWith('overlays/'));
+  const stem = name => name.replace(/^overlays\//, '').replace(/\.[^.]+$/, '');
+  const pick = async name => {
+    for (const button of $('thumbs').children) button.setAttribute('aria-pressed', button.dataset.name === name);
+    $('save').href = `${base}${path(`masks/${stem(name)}.png`)}?download=true`;
+    const load = source => new Promise((done, fail) => { const image = new Image(); image.onload = () => done(image); image.onerror = fail; image.src = source; });
+    const after = await load(base + path(name));
+    const input = job.inputs.find(file => file === stem(name) || file.replace(/\.[^.]+$/, '') === stem(name));
+    const before = await load(`/api/jobs/${job.id}/inputs/${encodeURIComponent(input)}`).catch(() => after); /* TIFF has no preview in browsers */
+    if (shown !== job.id) return;
+    const wide = after.naturalWidth, high = after.naturalHeight;
+    animate(wide, high, (pen, cut) => {
+      pen.drawImage(after, 0, 0);
+      pen.save(); pen.beginPath(); pen.rect(0, 0, cut, high); pen.clip(); pen.drawImage(before, 0, 0, wide, high); pen.restore();
+    });
+  };
+  $('save').textContent = 'Download mask';
+  if (results.length > 1) $('thumbs').replaceChildren(...results.map(name => {
+    const button = make('button', { type: 'button', onclick: () => pick(name) }, make('img', { src: base + path(name), alt: stem(name), loading: 'lazy' }));
+    button.dataset.name = name;
+    return button;
+  }));
+  pick(results[0]);
+}
+
+function animate(wide, high, draw) {
+  cancelAnimationFrame(painter);
+  const view = $('view'), pen = view.getContext('2d');
+  view.width = wide; view.height = high;
+  const paint = () => {
+    const cut = Math.round(wide * $('slider').value / 100);
+    draw(pen, cut);
+    if (cut > 0 && cut < wide) { pen.fillStyle = '#fff'; pen.fillRect(cut - Math.max(1, wide / 640), 0, Math.max(2, wide / 320), high); }
+    painter = requestAnimationFrame(paint);
+  };
+  paint();
+}
+$('view').addEventListener('pointerdown', event => { $('view').setPointerCapture(event.pointerId); slide(event); });
+$('view').addEventListener('pointermove', event => { if (event.buttons) slide(event); });
+function slide(event) { const box = $('view').getBoundingClientRect(); $('slider').value = 100 * (event.clientX - box.left) / box.width; }
+
+/* ---------- earlier jobs ---------- */
+async function showRecent() {
+  const jobs = await ask('/api/jobs').catch(() => []);
+  $('history').hidden = !jobs.length;
+  $('recent').replaceChildren(...jobs.slice(0, 12).map(job => make('li', {},
+    make('button', { type: 'button', textContent: job.title, title: job.title, onclick: () => open(job.id) }),
+    make('span', { className: 'quiet', textContent: job.status }),
+    make('button', { type: 'button', textContent: 'Delete', ariaLabel: `Delete ${job.title}`, onclick: () => remove(job) }))));
+}
+
+async function remove(job) {
+  if (!confirm(`Delete "${job.title}" and its result files?`)) return;
+  if (shown === job.id && !['queued', 'running', 'canceling'].includes(job.status)) close();
+  try { await ask(`/api/jobs/${job.id}`, { method: 'DELETE' }); } catch (error) { $('problem').textContent = error.message; }
+  showRecent();
+}
+
+/* ---------- start ---------- */
+(async () => {
+  models = await ask('/api/models').catch(() => []);
+  $('model').replaceChildren(...models.map(model => make('option', { value: model.name, textContent: model.name })));
+  describeModel();
+  const id = location.hash.slice(1);
+  const jobs = await ask('/api/jobs').catch(() => []);
+  const active = jobs.find(job => ['queued', 'running', 'canceling'].includes(job.status));
+  if (active) open(active.id); else if (/^[0-9a-f]{12}$/.test(id)) open(id);
+  showRecent();
+  const computer = await ask('/api/computer').catch(() => null);
+  if (computer) $('computer').textContent = computer.gpu.available ? `Runs on ${computer.gpu.devices.join(', ')}` : 'Runs on the CPU (no NVIDIA GPU can be used)';
+})();
+</script>
+</body>
+</html>

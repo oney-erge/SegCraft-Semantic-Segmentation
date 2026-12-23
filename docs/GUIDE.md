@@ -1,187 +1,187 @@
-# Installation and reference
-
-The [README](../README.md) covers the shortest path to a first prediction. This guide preserves installation alternatives, presets, the Python API, output formats, and development instructions. Commands run from the repository root.
+# Guide
 
 ## Install
 
-From a checkout, use the same entry point on every platform. It installs a
-pinned `uv`, creates the local environment, starts the web app, waits until it
-is ready, and then opens it in your browser.
-
-```powershell
-.\run.bat
+```bash
+pip install segcraft            # command line and Python
+pip install "segcraft[web]"     # also the browser app
+pip install "segcraft[smp]"     # also U-Net, FPN and other architectures from segmentation-models-pytorch
 ```
+
+SegCraft needs Python 3.11 or newer. On Linux, pip installs a PyTorch that can use an NVIDIA GPU. On Windows it does
+not; install PyTorch from [pytorch.org](https://pytorch.org/get-started/locally/) first. `segcraft doctor` shows
+whether the GPU can be used.
+
+From a checkout, the launcher does all of this, picks the PyTorch build that matches your NVIDIA driver, and opens the
+browser app:
 
 ```bash
-./run.command  # macOS
-./run.sh       # Linux
+./run.sh           # Linux
+./run.command      # macOS
+.\run.bat          # Windows
 ```
 
-Run `doctor`, intentionally rebuild the environment with `repair`, or use the
-Docker path with the same launcher:
+The same launcher takes `doctor`, `repair`, `docker`, `logs` and `stop`. On Windows, use `.\run.ps1 doctor` and so on.
+Set `SEGCRAFT_CPU_ONLY=1` to skip the GPU build. A failed setup leaves details in `.setup/install.log`.
 
-```bash
-./run.sh doctor
-./run.sh repair
-./run.sh docker
-./run.sh logs
-./run.sh stop
-```
-
-Setup checks available disk space, prevents two installs from changing the
-environment at the same time, and retries transient network failures up to
-three times. A failed setup leaves details in `.setup/install.log`.
-
-The PowerShell equivalents are `.\run.ps1 doctor` and `.\run.ps1 docker`.
-Docker binds the UI only to `127.0.0.1:8000` and keeps outputs and model caches
-in named volumes. An NVIDIA host can opt into GPU access with:
+With Docker on a computer with an NVIDIA GPU:
 
 ```bash
 docker compose -f compose.yaml -f compose.nvidia.yaml up --build
 ```
 
-For package-only use, install just the extras you need:
+The container listens on this computer only and keeps results and downloaded models in named volumes.
+
+## Label images and videos
 
 ```bash
-pip install "segcraft[torch]"                    # prediction/training with TorchVision
-pip install "segcraft[torch,smp]"                # segmentation-models-pytorch
-pip install "segcraft[torch,transformers]"       # Hugging Face segmentation models
-pip install "segcraft[torch,transformers,video]" # video files and YouTube helpers
-pip install "segcraft[web]"                      # FastAPI UI with video + default model backends
+segcraft predict photo.jpg
+segcraft predict photos/ --output results
+segcraft predict drive.mp4 --max-seconds 10
+segcraft predict https://www.youtube.com/watch?v=VIDEO --every 3
 ```
 
-For development from a checkout:
+The first run downloads the model. Results go to `outputs/<name of the input>`:
+
+| File | Content |
+|---|---|
+| `overlays/` | images with the classes painted over them |
+| `masks/` | one PNG per image: the pixel value is the class id, and viewers show it in color |
+| `overlay.mp4` | the video with the classes painted over it, with its sound |
+| `comparison.mp4` | the original beside the result |
+| `summary.json` | classes with their share of the pixels, average confidence and color; speed; model and license |
+
+For video, masks are written only with `--save-masks`, because there is one file per frame.
+
+Add `--json` to any command to get the summary on standard output and nothing else. A failed command exits with 2 and
+says what to do next; with `--json` the same comes as `code`, `message` and `hint`.
+
+## Choose a model
 
 ```bash
-uv sync --frozen --extra web --extra dev
+segcraft models
+segcraft predict photo.jpg --model scenes
+segcraft predict photo.jpg --model facebook/mask2former-swin-tiny-ade-semantic
 ```
 
-With an NVIDIA GPU, the launchers install the newest CUDA build of PyTorch that
-your driver supports, out of the builds locked in `uv.lock`; `SEGCRAFT_CPU_ONLY=1`
-keeps the default build. With `uv` on your own, name the build yourself (`cpu`,
-`cu126`, or `cu130`):
+`--model` takes a name from the list, a file written by `segcraft train`, or a semantic or universal segmentation model
+from Hugging Face. The list shows for every model whether its publisher allows commercial use. The data a model was
+trained on has its own terms, so the list names it too.
+
+## Train on your own classes
+
+You need a folder of images and a folder of masks with the same file names. A mask is a PNG of the same size as its
+image, and each pixel holds a class id, starting with 0. Black and white masks work too: white is class 1.
 
 ```bash
-uv sync --frozen --extra app --extra video --extra transformers --group cu130
+segcraft check --images data/images --masks data/masks --classes background,crack,rust
+segcraft train --images data/images --masks data/masks --classes background,crack,rust
+segcraft predict new_photos/ --model outputs/train/model.pt
 ```
 
-With `pip`, install the PyTorch wheel that matches your system from the PyTorch
-install page first. Then run:
+`segcraft check` finds images without a mask, masks of another size, and ids without a name. It also warns about classes
+that are missing or very rare. `segcraft train` runs the same check first.
+
+A fifth of the images is held out to score the model after every epoch. To choose them yourself, use `--val-images` and
+`--val-masks`. `outputs/train/model.pt` is the epoch with the best score, and it is all you need to use the model on
+another computer.
 
 ```bash
-segcraft doctor
+segcraft train --images data/images --masks data/masks --classes classes.txt --epochs 60 --batch-size 2
+segcraft train --images data/images --masks data/masks --resume outputs/train/last.pt --epochs 90
+segcraft evaluate --images data/test/images --masks data/test/masks --model outputs/train/model.pt
 ```
 
-`segcraft doctor` reports the Python executable, Torch version, CUDA build,
-CUDA availability, and visible GPU names. If it reports `CUDA available: False`,
-launch SegCraft from the environment where Torch can see CUDA, or keep
-`runtime.device: auto` so SegCraft falls back to CPU instead of failing.
+`classes.txt` has one name per line. The score is mean IoU: for each class, the overlap of prediction and label divided
+by their union, averaged over the classes that occur. `evaluate` also lists precision and recall per class.
 
-## CLI
+If the GPU runs out of memory, use a smaller `--batch-size`.
 
-`segcraft validate` works with the packaged defaults. Before running the other
-examples, copy `configs/local.example.yaml` to `configs/local.yaml` and set
-your machine-specific paths.
+## The browser app
 
 ```bash
-segcraft validate
-segcraft predict --preset cityscapes_video --local configs/local.yaml
-segcraft train --preset fast_dev --local configs/local.yaml
-segcraft evaluate --preset quality --local configs/local.yaml
+segcraft web
+segcraft web --port 8080 --no-browser
 ```
 
-`configs/local.yaml` is for machine-specific paths and is ignored by git.
-The CLI automatically applies it if present. A path explicitly supplied with
-`--local` must exist; omit `--local`
-if you do not need overrides.
+Drop in pictures or a video, or paste a link. Models that you trained on this computer appear in the list. The app
+listens on this computer only and has no sign-in; read [SECURITY.md](../SECURITY.md) before you change `--host`.
+`SEGCRAFT_HOST` and `SEGCRAFT_PORT` set the defaults.
 
-## Web App
-
-```bash
-segcraft-web
-```
-
-Open `http://127.0.0.1:8000`. The UI accepts either a video upload or a
-YouTube URL, lets you choose a preset or type a custom preset path/name, shows
-job progress, shows the active Torch/CUDA runtime, and exposes downloads for
-the generated outputs.
-
-## Notebooks
-
-- `notebooks/01_quickstart.ipynb`: video prediction demo.
-- `notebooks/02_config_and_api.ipynb`: config and API basics.
-- `notebooks/03_web_app.ipynb`: launching the optional FastAPI app.
-
-## Presets
-
-SegCraft merges configs in this order:
-
-1. `configs/base.yaml`
-2. optional preset
-3. optional local config
-
-Preset names work in the CLI, Python API, and web app:
-
-- `fast_dev`: tiny CPU training run.
-- `quality`: longer training settings with scheduler and metrics.
-- `binary_quickstart`: binary foreground/background setup.
-- `pascal_video`: TorchVision PASCAL/VOC video prediction.
-- `cityscapes_video`: SegFormer Cityscapes video prediction.
-- `cpu_video_demo`: short Cityscapes CPU demo settings.
-- `ade20k_video`: SegFormer ADE20K video prediction.
-- `smp_unet_resnet34`: SMP Unet training setup.
-
-`task.num_classes` controls trainable model heads. `task.class_names` only
-controls display names; if labels are missing or do not match the model,
-SegCraft falls back to `class_<id>` names during prediction.
-
-## Python API
+## Python
 
 ```python
-from segcraft import load_config, load_config_object, list_available_presets
-from segcraft.prediction import run_prediction
+import segcraft
 
-print(list_available_presets())
+summary = segcraft.predict("drive.mp4", max_seconds=10)
+print(summary["files"]["overlay"], summary["classes"][:3])
 
-config = load_config(preset_path="cityscapes_video")
-typed = load_config_object(preset_path="cityscapes_video")
-
-config["predict"]["input_path"] = "path/to/your/video.mp4"
-config["predict"]["output_path"] = "outputs/prediction"
-events = []
-summary = run_prediction(config, progress_callback=events.append)
+trained = segcraft.train("data/images", "data/masks", classes=["background", "crack"], epochs=30)
+model = segcraft.load_model(trained["files"]["model"])
+mask = model.predict(image)  # a NumPy RGB image in, one class id per pixel out
 ```
 
-Without a config path, the API uses `configs/base.yaml` from the current
-directory when present, otherwise the installed package's base configuration.
-Pass `local_path=` explicitly to apply machine-specific overrides.
-Prediction requires the appropriate model/video extras and a valid input; the
-first run may download pretrained weights.
+`evaluate`, `check_data` and `list_models` work the same way. Errors are `segcraft.SegCraftError` with `code`,
+`message` and `hint`. Every function that takes long accepts `on_progress`, which gets a dictionary with `stage`,
+`done`, `total` and `percent`, and `should_stop`, which stops the work when it returns true.
 
-## Outputs
+## Settings
 
-Video prediction writes:
-
-- `original.mp4`
-- `overlay.mp4`
-- `comparison.mp4`
-- `summary.json`
-
-Image-folder prediction writes masks, overlays, an optional overlay video, and
-the same summary metadata.
-
-## Development
+Common settings have a flag. Any setting can come from a YAML file or from `--set`; flags win over the file.
 
 ```bash
-pip install -e ".[web,dev]"
-pytest
-python -m build
-twine check dist/*
+segcraft config
+segcraft train --config project.yaml
+segcraft predict photo.jpg --set predict.overlay_alpha=0.6 --set display.position=top_right
 ```
 
-Publishing uses `.github/workflows/release.yml` with GitHub trusted publishing.
-Configure the PyPI/TestPyPI publisher for owner `oney-erge`, repository
-`SegCraft-Semantic-Segmentation`, workflow `release.yml`, and environment
-`pypi`. A `v*` tag publishes the package, container image, distribution files,
-and GitHub release. A manual run can publish to TestPyPI without making a
-release.
+```yaml
+data:
+  images: data/images
+  masks: data/masks
+  classes: [background, crack, rust]
+train:
+  epochs: 60
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `model.name` | `everyday` | what `--model` sets |
+| `model.encoder` | | encoder for an architecture such as `unet`, for example `resnet34` |
+| `model.pretrained` | true | false starts training from random weights |
+| `model.image_size` | the model's own | `[height, width]` the model works at; images keep their shape |
+| `data.images`, `data.masks` | | training images and masks |
+| `data.val_images`, `data.val_masks` | | images and masks to score on |
+| `data.val_fraction` | 0.2 | share of the images held out when there are no validation folders; 0 trains without a score |
+| `data.classes` | from the masks | class names, starting with id 0 |
+| `data.mask_suffix` | | `_mask` if `photo_mask.png` belongs to `photo.jpg` |
+| `data.ignore_index` | 255 | mask value that is neither learned nor scored |
+| `train.epochs` | 30 | passes over the images |
+| `train.batch_size` | 4 | images per step |
+| `train.learning_rate` | 0.0001 | new layers learn ten times faster |
+| `train.loss` | `cross_entropy_dice` | or `cross_entropy`; region models such as `everyday` use their own loss |
+| `train.augment` | true | vary scale, position, mirroring and color |
+| `train.half_precision` | true | faster and smaller, on a GPU only |
+| `train.patience` | | stop after this many epochs without a better score |
+| `train.seed` | 42 | start value for everything random |
+| `train.resume` | | a `last.pt` file to continue from |
+| `predict.max_seconds` | the whole video | stop after this many seconds |
+| `predict.every` | 1 | use every Nth frame |
+| `predict.save_masks` | images only | write class ids as PNG |
+| `predict.overlay_alpha` | 0.45 | strength of the colors, from 0 to 1 |
+| `display.panel` | true | draw the class names onto the result |
+| `display.max_classes` | 8 | rows in that panel |
+| `display.position` | `bottom_left` | or `top_left`, `top_right`, `bottom_right` |
+| `runtime.device` | `auto` | `auto`, `cpu`, `cuda` or `cuda:1` |
+| `runtime.output` | `outputs` | folder for results |
+| `runtime.batch_size` | fits the free memory | images per batch when predicting |
+| `runtime.workers` | 4 | threads that read and write files |
+
+## Develop
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for the setup and the checks, and [ARCHITECTURE.md](ARCHITECTURE.md) for
+where things live.
+
+Releases use `.github/workflows/release.yml` with PyPI trusted publishing (owner `oney-erge`, repository
+`SegCraft-Semantic-Segmentation`, environment `pypi`). A `v*` tag publishes the package, the container image and the
+GitHub release. A manual run can publish to TestPyPI only.

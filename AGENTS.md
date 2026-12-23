@@ -2,92 +2,69 @@
 
 ## Project
 
-SegCraft is a configuration-first semantic-segmentation toolkit. The same merged
-YAML configuration drives training, evaluation, image/video prediction, the
-Python API, and the optional FastAPI web application.
+SegCraft labels every pixel of images and videos with a trained model, and trains a model on a user's own images. The
+command line, the Python API and the browser app are thin layers over the same functions in `src/segcraft/api.py`.
 
-Configuration merges in this order: `configs/base.yaml`, an optional preset, then
-the ignored machine-specific `configs/local.yaml`. Package code lives under
-`src/segcraft/`; tests live under `tests/`; notebooks are examples, not the
-canonical implementation.
-
-See `docs/STATE_MACHINES.md` for web job, artifact, and checkpoint boundaries.
+`docs/ARCHITECTURE.md` says which file owns which question, and why. `docs/GUIDE.md` is the user reference.
+`docs/ROADMAP.md` has the direction and what is next.
 
 ## Commands
 
-Development:
-
 ```bash
-pip install -e ".[web,dev]"
-segcraft validate
-segcraft doctor
-pytest
-python -m build
-twine check dist/*
+uv sync --frozen --extra web --extra smp --extra dev --group cpu   # or --group cu130 / cu126 with an NVIDIA GPU
+uv run --no-sync pytest
+uv run --no-sync segcraft doctor
 ```
 
-Representative workflows:
+`pytest` needs no network, no downloads and no GPU, and takes about a minute. `SEGCRAFT_FULL_TESTS=1` turns a skipped
+test into a failure, as in CI.
 
-```bash
-segcraft predict --preset cityscapes_video --local configs/local.yaml
-segcraft train --preset fast_dev --local configs/local.yaml
-segcraft evaluate --preset quality --local configs/local.yaml
-segcraft-web
-```
+## No patchwork
 
-Do not publish to PyPI/TestPyPI or trigger release workflows unless explicitly
-requested.
+Fix a problem in the file that owns it, for every case it covers.
 
-## Project Rules
+- Before writing code, name the cause and its owner from the table in `docs/ARCHITECTURE.md`.
+- A condition for one model, site or file, a list that someone must keep up to date, a second copy of a rule, and a
+  retry over an unexplained failure are signs of a patch. Say so and propose the change at the owner instead.
+- A behavior that exists in one interface only is a bug. Put it in `api.py` or below.
+- A default, a limit or a setting name appears in `config.py` and nowhere else in the code.
+- Do not add a language, an engine or compiled code without a measurement that shows the current design cannot do it.
 
-- Keep CLI, Python API, and web app behavior aligned around the same configuration
-  loader and preset resolution.
-- `task.num_classes` controls model heads; `task.class_names` controls display
-  labels. Do not conflate them.
-- Preserve `runtime.device: auto` fallback and report the actual Torch/CUDA/device
-  state rather than assuming GPU availability.
-- Keep optional model ecosystems behind their extras. Core config parsing should
-  not require Torch, Transformers, SMP, video, or web dependencies.
-- Avoid network/model downloads in deterministic tests. Make remote weights,
-  YouTube access, and GPU checks explicit.
-- Do not commit local paths, datasets, outputs, downloaded weights, build
-  artifacts, notebook output, or large generated media.
-- Maintain summary/output compatibility when changing prediction artifacts.
+## Rules
+
+- `predict`, `evaluate` and the score during training use the same engine. Never add a second path.
+- Raise a `SegCraftError` with a `hint` for anything a user can fix. Other exceptions are bugs.
+- Report the real device, model, license and score. Never describe a result that was not observed.
+- State the license of weights and the terms of their training data separately, and check both at the source.
+- Tests build tiny networks with random weights. `tests/conftest.py` fails any test that opens a connection.
+- Changes to `jobs.py` keep the rules in its docstring; each has a test in `tests/test_jobs.py`.
+- Do not commit local paths, datasets, results, weights, notebook output or large media. Confirm the right to
+  redistribute before adding a picture, a video or a dataset.
+- Do not publish to PyPI or TestPyPI and do not start a release workflow unless asked.
 
 ## Verification
 
-- Documentation or guidance only: verify referenced paths and run
-  `git diff --check`; application tests are not required.
-- Core Python behavior: run the focused test and `pytest`.
-- Config or CLI changes: also run `segcraft validate`.
-- Runtime/device changes: run `segcraft doctor` in the actual target environment.
-- Packaging changes: run `python -m build` and `twine check dist/*`.
-- Web/video/model-backend changes: run only the relevant optional lane and report
-  missing extras, models, network, or GPU access explicitly.
+| Change | Check |
+|---|---|
+| Text only | paths and links exist; `git diff --check` |
+| Code | the test file next to the change, then `pytest` |
+| Engine, networks, video, training | also one real run on a GPU, and look at the output |
+| Browser page | open it, run a picture and a video, stop one job; check light, dark and a narrow window |
+| Packaging | `uv lock --check`, `uv build`, `uvx twine check dist/*`, then install the wheel elsewhere and use it |
+| Launchers | PowerShell parsing, `bash -n run.sh run.command`, `scripts/test-launcher-helpers.ps1`, `docker compose config` |
 
-Never describe CPU/GPU, model, or dataset results that were not observed.
+Say which of these were skipped and why.
 
-## Git and Safety
+## Git
 
-- Preserve unrelated changes and keep commits focused.
-- Use the configured repository-owner identity.
-- Do not add assistant names, co-author trailers, session links, or tool
-  attribution to Git artifacts.
-- Confirm licenses and redistribution rights before adding datasets, weights,
-  videos, or generated examples.
+- Keep unrelated changes and commits separate. Use the configured repository-owner identity.
+- Do not add assistant names, co-author trailers, session links or tool attribution.
 
+## Launchers
 
-## Install and run contract
-
-- Keep `run.bat`, `run.ps1`, `run.command`, and `run.sh` as the stable
-  user entry points. They must keep the same `run`, `doctor`, `repair`,
-  `docker`, `logs`, and `stop` actions where the application supports them.
-- Use the `native-app-delivery` Codex skill when changing first-run setup,
-  repair, Docker, or launcher behavior. That is an internal workflow name and
-  must not appear in product copy or the public README.
-- Keep shared install mechanics in `scripts/install-utils.ps1` and
-  `scripts/install-utils.sh`. Preserve idempotent reruns, bounded transient
-  retries, install locking, disk checks, user state, and `.setup/install.log`.
-- Verify launcher changes with PowerShell parsing, `bash -n`, the focused
-  delivery audit, and `docker compose config`. Do not run the full application
-  test suite unless the change affects application behavior.
+- `run.bat`, `run.ps1`, `run.command` and `run.sh` are the entry points for users and keep the actions `run`, `doctor`,
+  `repair`, `docker`, `logs` and `stop`.
+- `scripts/install-utils.*` come from the shared launcher kit. Change them there and update with
+  `uvx copier update -a .copier-answers.launcher-kit.yml`, not here.
+- Use the `native-app-delivery` skill when changing setup, repair, Docker or launcher behavior. That name is internal
+  and must not appear in product copy or the README.

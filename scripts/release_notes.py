@@ -22,7 +22,7 @@ def release_notes(changelog: str, version: str) -> str:
         raise ValueError(f"CHANGELOG.md has an empty section for {version}")
     return (
         "## Get started\n\n"
-        "```bash\npip install \"segcraft[web]\"\nsegcraft-web\n```\n\n"
+        "```bash\npip install \"segcraft[web]\"\nsegcraft web\n```\n\n"
         "## What changed for users\n\n" + body + "\n"
     )
 

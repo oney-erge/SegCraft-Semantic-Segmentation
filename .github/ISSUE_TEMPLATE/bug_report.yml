@@ -26,10 +26,9 @@ body:
     attributes:
       label: Where does it fail?
       options:
-        - Web app
+        - Browser app
         - segcraft predict
-        - segcraft train or evaluate
-        - segcraft validate or doctor
+        - segcraft train, evaluate or check
         - Python API
         - Installation or launcher
         - Other
@@ -45,10 +44,10 @@ body:
       description: Shows the Python, Torch, CUDA, and GPU state. Remove paths you do not want to share.
       render: text
   - type: input
-    id: preset
+    id: command
     attributes:
-      label: Preset and command
-      placeholder: "segcraft predict --preset cityscapes_video"
+      label: Command and model
+      placeholder: "segcraft predict drive.mp4 --model scenes"
   - type: textarea
     id: logs
     attributes:

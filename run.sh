@@ -54,14 +54,13 @@ cuda_group=""
 install_lock
 install_require_space "$PWD" "$([ -n "$cuda_group" ] && echo 6 || echo 3)"
 [ -n "$uv" ] || uv=$(install_uv)
+sync_args=(sync --frozen --extra web)
 if [ -n "$cuda_group" ]; then
   echo "NVIDIA GPU found: using the $cuda_group build of PyTorch (a large download the first time)."
-  sync_args=(sync --frozen --extra app --extra video --extra transformers --group "$cuda_group")
-else
-  sync_args=(sync --frozen --extra web)
+  sync_args+=(--group "$cuda_group")
 fi
 [ "$action" = repair ] && sync_args+=(--reinstall)
 install_retry "dependency synchronization" "$uv" "${sync_args[@]}"
 install_complete
 export SEGCRAFT_OPEN_BROWSER=$([ "$no_browser" -eq 1 ] && echo 0 || echo 1)
-exec "$uv" run --frozen --no-sync segcraft-web
+exec "$uv" run --frozen --no-sync segcraft web

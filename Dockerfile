@@ -5,7 +5,6 @@ COPY --from=uv /uv /uvx /bin/
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE.md ./
 COPY src/ ./src/
-COPY configs/ ./configs/
 RUN uv sync --frozen --extra web --no-editable
 
 FROM python:3.11-slim-bookworm@sha256:0bee7276f83efd4a1ee05bbbf4281d95ed28e079220a9457f25a93e3f1e3c31b AS runtime
@@ -23,4 +22,4 @@ EXPOSE 8000
 VOLUME ["/app/outputs"]
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=12 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
-CMD ["segcraft-web"]
+CMD ["segcraft", "web"]
