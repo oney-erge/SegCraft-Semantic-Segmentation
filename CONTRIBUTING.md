@@ -14,7 +14,7 @@ pip install -e ".[web,dev]"      # or: uv sync --frozen --extra web --extra dev
 
 On Windows, `.\run.bat` prepares a managed environment and starts the web app instead. With an
 NVIDIA GPU it installs the matching CUDA build of PyTorch; `SEGCRAFT_CPU_ONLY=1` keeps the CPU
-build. See the [installation and reference guide](docs/GUIDE.md) for the other routes.
+build. The builds are dependency groups in `pyproject.toml`; no launcher names a version. See the [installation and reference guide](docs/GUIDE.md) for the other routes.
 
 ## Check your change
 
@@ -23,6 +23,9 @@ segcraft validate     # the merged configuration still loads
 segcraft doctor       # what Torch and CUDA can see on this machine
 pytest                # the test suite (CPU, no downloads)
 ```
+
+A test is skipped when its optional package is missing. CI also runs the suite with every
+extra installed and fails if anything is skipped; `SEGCRAFT_FULL_TESTS=1 pytest` does the same.
 
 If you touched packaging, also run `python -m build` and `twine check dist/*`. If you touched a
 launcher (`run.bat`, `run.ps1`, `run.sh`, `run.command`), run `bash -n run.sh run.command` and, on

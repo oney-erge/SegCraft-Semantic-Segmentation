@@ -2,7 +2,6 @@ import pytest
 
 
 fastapi = pytest.importorskip("fastapi")
-pytest.importorskip("httpx")
 
 
 def test_webapp_homepage_loads():

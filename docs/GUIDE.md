@@ -56,11 +56,17 @@ For development from a checkout:
 uv sync --frozen --extra web --extra dev
 ```
 
-For NVIDIA GPUs, the Windows launcher (`run.bat`) installs the CUDA build of
-PyTorch that matches your driver (cu130 for CUDA 13 drivers, cu126 for 12.6 and
-newer); `SEGCRAFT_CPU_ONLY=1` skips it and `SEGCRAFT_TORCH_INDEX_URL` picks a
-different PyTorch index. With `pip` or `uv` on your own, install the CUDA-enabled
-PyTorch wheel that matches your system from the PyTorch install page. Then run:
+With an NVIDIA GPU, the launchers install the newest CUDA build of PyTorch that
+your driver supports, out of the builds locked in `uv.lock`; `SEGCRAFT_CPU_ONLY=1`
+keeps the default build. With `uv` on your own, name the build yourself (`cpu`,
+`cu126`, or `cu130`):
+
+```bash
+uv sync --frozen --extra app --extra video --extra transformers --group cu130
+```
+
+With `pip`, install the PyTorch wheel that matches your system from the PyTorch
+install page first. Then run:
 
 ```bash
 segcraft doctor

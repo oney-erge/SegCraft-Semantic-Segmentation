@@ -2,7 +2,28 @@
 
 ## Unreleased
 
+### Changed
+- `segcraft train`, `evaluate`, and `predict` now exit with status 1 and a message on stderr when nothing
+  ran, for example because the input is missing. They used to exit 0. The JSON on stdout is unchanged.
+- The CUDA builds of PyTorch are locked in `uv.lock` as the dependency groups `cu126` and `cu130`, and a `cpu`
+  group holds the small CPU build. The launchers on Windows and Linux pick from these.
+  `SEGCRAFT_TORCH_INDEX_URL` is gone; use `uv sync --group` or `pip` for another build.
+- `opencv-python` 5.1 is supported.
+
+### Security
+- The web app checks that a video URL is a web address before downloading it, and refuses requests made by
+  other websites.
+- Updated Transformers to 5.27.1, docutils to 0.23.2, filelock to 4.7.0, and opentelemetry-api to 1.46.2 for
+  published advisories.
+
 ### Fixed
+- `run.bat` failed on a fresh checkout with an NVIDIA GPU, because the PyTorch version in the lockfile was not
+  in the CUDA index the launcher named.
+- The launcher did not find the GPU with newer NVIDIA drivers, which print "CUDA UMD Version" instead of
+  "CUDA Version", and installed the CPU build without saying so.
+- `run.sh` could mistake another tool on port 8000 for SegCraft, as `run.bat` did before 0.1.7.
+- The side-by-side video labeled every input "Original dashcam". It now says "Original".
+- `segcraft doctor` suggested outdated NumPy and OpenCV versions when an import failed.
 - An explicitly requested local override now fails if the file is missing,
   instead of silently running with different settings. The CLI still discovers
   `configs/local.yaml` automatically when it exists.

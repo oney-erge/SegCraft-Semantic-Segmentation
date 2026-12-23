@@ -36,6 +36,35 @@ jobs:
         shell: powershell
         run: ./scripts/test-launcher-helpers.ps1
 
+  # Every test, with every optional package at its locked version. Nothing may be skipped here.
+  test-full:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: '3.11' }
+          - { os: ubuntu-latest, python: '3.13' }
+          - { os: windows-latest, python: '3.12' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      SEGCRAFT_FULL_TESTS: '1'
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --frozen --extra app --extra video --extra transformers --extra smp --extra dev --group cpu
+      - run: uv run --frozen --no-sync pytest
+      - name: Every locked CUDA build can be installed here
+        shell: bash
+        run: |
+          for group in $(sed -n 's/^\(cu[0-9]*\) *=.*/\1/p' pyproject.toml); do
+            uv sync --frozen --dry-run --extra app --extra video --extra transformers --group "$group"
+          done
+
+  # The core must import and test without PyTorch or any other optional package.
   test:
     runs-on: ubuntu-latest
     steps:
