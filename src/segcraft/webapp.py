@@ -1,7 +1,5 @@
 """The browser app: drop in pictures or a video, watch the progress, compare before and after, download the result."""
 
-from __future__ import annotations
-
 import argparse
 import os
 import shutil

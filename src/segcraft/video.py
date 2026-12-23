@@ -137,7 +137,10 @@ class VideoWriter:
         self._process.kill()
         self._process.wait()
         for path in self.paths:  # a stopped or failed run leaves no half-written video behind
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # open in another program, which is often why writing failed; the first error says so
 
     def _finish(self) -> None:
         try:

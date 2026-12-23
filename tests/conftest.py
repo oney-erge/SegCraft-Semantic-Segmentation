@@ -82,12 +82,14 @@ def draw_scene(seed, size=(72, 96)):
     height, width = size
     image = chance.integers(90, 140, (height, width, 3), dtype=np.uint8)
     mask = np.zeros((height, width), dtype=np.uint8)
-    top, left = chance.integers(0, height - 30), chance.integers(0, width // 2 - 30)
-    image[top : top + 30, left : left + 30] = (220, 40, 40)
-    mask[top : top + 30, left : left + 30] = 1
-    y, x = chance.integers(16, height - 16), chance.integers(width // 2 + 16, width - 16)
+    side = int(0.6 * min(height, width // 2))  # the square stays in the left half and the disk in the right half
+    top, left = chance.integers(0, height - side), chance.integers(0, width // 2 - side)
+    image[top : top + side, left : left + side] = (220, 40, 40)
+    mask[top : top + side, left : left + side] = 1
+    radius = side // 2
+    y, x = chance.integers(radius, height - radius), chance.integers(width // 2 + radius, width - radius)
     rows, columns = np.ogrid[:height, :width]
-    disk = (rows - y) ** 2 + (columns - x) ** 2 < 15**2
+    disk = (rows - y) ** 2 + (columns - x) ** 2 < radius**2
     image[disk], mask[disk] = (40, 200, 60), 2
     return image, mask
 

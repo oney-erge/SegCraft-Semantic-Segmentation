@@ -79,6 +79,7 @@ class DisplayConfig:
 @dataclass(frozen=True)
 class RuntimeConfig:
     device: str = "auto"  # auto, cpu, cuda or cuda:N
+    output: str = "outputs"  # each run gets its own folder in here unless a folder is given
     batch_size: Count | None = None  # frames per batch when predicting; None fits it to free memory
     workers: Count = 4  # threads that read and write files
 
