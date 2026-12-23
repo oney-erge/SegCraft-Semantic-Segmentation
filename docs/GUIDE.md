@@ -254,7 +254,7 @@ train:
 | `data.ignore_index` | 255 | mask value that is neither learned nor scored |
 | `train.epochs` | 30 | passes over the images |
 | `train.batch_size` | 4 | images per step |
-| `train.learning_rate` | 0.0001 | new layers learn ten times faster |
+| `train.learning_rate` | what suits the model | 0.0001 for region models such as `everyday`, 0.001 for the others; new layers learn ten times faster |
 | `train.loss` | `cross_entropy_dice` | or `cross_entropy`; region models such as `everyday` use their own loss |
 | `train.augment` | true | vary scale, position, mirroring and color |
 | `train.half_precision` | true | faster and smaller, on a GPU only |

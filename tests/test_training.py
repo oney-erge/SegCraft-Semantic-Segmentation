@@ -118,6 +118,15 @@ def test_new_layers_learn_faster_than_trained_ones(tiny_model, tmp_path):
     assert all(group["weight_decay"] == 0 for group in groups if group["params"][0].ndim == 1)
 
 
+@pytest.mark.parametrize("family, suited", [("pixels", 0.001), ("regions", 0.0001)])
+def test_the_learning_rate_suits_the_network_unless_it_is_given(tiny_model, scenes, tmp_path, family, suited):
+    images, masks = scenes(4)
+    common = {"classes": CLASSES, "model": start_from(tiny_model(family), tmp_path), "epochs": 1, "device": "cpu"}
+    for given, used in ((None, suited), (0.002, 0.002)):
+        trained = segcraft.train(images, masks, learning_rate=given, output=tmp_path / str(given), **common)
+        assert load_model(trained["files"]["model"]).info.training["learning_rate"] == used
+
+
 def test_samples_have_one_size_and_keep_labels_aligned(tiny_model, scenes):
     from segcraft.config import load_config
     from segcraft.data import read_dataset

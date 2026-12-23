@@ -52,7 +52,7 @@ class DataConfig:
 class TrainConfig:
     epochs: Count = 30
     batch_size: Count = 4
-    learning_rate: Positive = 0.0001
+    learning_rate: Positive | None = None  # None uses the rate that suits the kind of network
     loss: Literal["cross_entropy_dice", "cross_entropy"] = "cross_entropy_dice"
     augment: bool = True
     half_precision: bool = True  # on a GPU only

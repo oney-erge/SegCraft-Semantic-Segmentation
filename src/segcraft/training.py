@@ -44,7 +44,8 @@ def train_model(
 
     steps = math.ceil(len(training.pairs) / settings.batch_size)
     new_layers = set(resume["new_layers"] if resume else model.untrained)
-    optimizer = _optimizer(model, new_layers, settings.learning_rate)
+    learning_rate = settings.learning_rate or model.network.learning_rate
+    optimizer = _optimizer(model, new_layers, learning_rate)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _warm_up_then_cosine(steps * settings.epochs))
     scaler = torch.amp.GradScaler("cuda", enabled=use_half)
     history: list[dict[str, Any]] = []
@@ -99,7 +100,7 @@ def train_model(
 
         improved = validation is None or best is None or scores["miou"] > best["miou"]
         stale = 0 if improved else stale + 1
-        model.info = replace(origin, training=_describe(origin, training, validation, epoch, scores))
+        model.info = replace(origin, training=_describe(origin, training, validation, epoch, scores, learning_rate))
         if improved:
             best = {"epoch": epoch, **scores}
             model.save(output / "model.pt")
@@ -112,7 +113,9 @@ def train_model(
     return {"history": history, "best": best, "device": str(device)}
 
 
-def _describe(info: ModelInfo, training: Dataset, validation: Dataset | None, epoch: int, scores: dict[str, Any]) -> dict[str, Any]:
+def _describe(
+    info: ModelInfo, training: Dataset, validation: Dataset | None, epoch: int, scores: dict[str, Any], learning_rate: float
+) -> dict[str, Any]:
     from segcraft import __version__
 
     return {
@@ -120,6 +123,7 @@ def _describe(info: ModelInfo, training: Dataset, validation: Dataset | None, ep
         "images": len(training.pairs),
         "validation_images": len(validation.pairs) if validation else 0,
         "epoch": epoch,
+        "learning_rate": learning_rate,
         "miou": scores["miou"],
         "segcraft": __version__,
         "date": datetime.now(timezone.utc).date().isoformat(),
