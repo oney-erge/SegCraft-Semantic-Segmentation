@@ -3,12 +3,16 @@
   "repository": {"id": "oney-erge/SegCraft-Semantic-Segmentation", "owner": "oney-erge", "maintenance": "unclassified", "interfaces": ["browser-ui", "api", "cli"]},
   "capabilities": ["async-jobs", "ml-research"],
   "components": [{"id": "package", "root": "src/segcraft"}],
-  "environment": {"source": "pyproject.toml", "real_prediction_requires": ["supported model", "input data", "optional dependencies"]},
+  "environment": {"source": "pyproject.toml", "real_prediction_requires": ["input data", "a model download on first use"]},
   "checks": {
-    "config": {"argv": ["python", "-m", "pytest", "tests/test_schema.py", "tests/test_merge.py", "-q"], "cwd": ".", "timeout_seconds": 180, "lane": "fast", "effects": "local-test-files"},
-    "web": {"argv": ["python", "-m", "pytest", "tests/test_webapp.py", "-q"], "cwd": ".", "timeout_seconds": 180, "lane": "journey", "effects": "local-test-files"}
+    "data": {"argv": ["python", "-m", "pytest", "tests/test_config.py", "tests/test_data.py", "-q"], "cwd": ".", "timeout_seconds": 180, "lane": "fast", "effects": "local-test-files"},
+    "train-and-predict": {"argv": ["python", "-m", "pytest", "tests/test_training.py", "tests/test_prediction.py", "-q"], "cwd": ".", "timeout_seconds": 300, "lane": "journey", "effects": "local-test-files"},
+    "web": {"argv": ["python", "-m", "pytest", "tests/test_webapp.py", "tests/test_jobs.py", "-q"], "cwd": ".", "timeout_seconds": 180, "lane": "journey", "effects": "local-test-files"}
   },
-  "journeys": [{"id": "predict-and-download", "user_outcome": "Predict from an input and inspect a valid output", "checks": ["config", "web"], "additional_evidence_needed": ["reconnect without resubmission", "interrupted publication", "checkpoint continuation", "real model and video smoke"]}],
-  "evidence": {"status": "not-collected-by-repoctl", "note": "Fixtures do not prove real model or video execution."},
+  "journeys": [
+    {"id": "predict-and-download", "user_outcome": "Predict from an input and inspect a valid output", "checks": ["web"], "additional_evidence_needed": ["reconnect in a real browser", "real model and video"]},
+    {"id": "train-and-use", "user_outcome": "Train on own labels and get the same quality when using the model", "checks": ["data", "train-and-predict"], "additional_evidence_needed": ["real dataset on a GPU"]}
+  ],
+  "evidence": {"status": "not-collected-by-repoctl", "note": "Fixtures use tiny random networks. They do not prove the quality of a published model."},
   "agent": {"instruction_entry": "AGENTS.md", "command_trust": "external-to-repository"}
 }

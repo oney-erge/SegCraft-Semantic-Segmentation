@@ -2,33 +2,74 @@
 
 ## Unreleased
 
+Version 0.2 is a rewrite of the parts between the model and the user. Commands, settings and model files from 0.1 do not
+carry over; the table below shows the replacements.
+
+### Added
+- `segcraft predict photo.jpg`, `drive.mp4`, a folder or a link works without a configuration file.
+- `segcraft train --images ... --masks ... --classes ...` trains any offered model on your own classes, including
+  Hugging Face models, which 0.1 could only run.
+- Training writes one `model.pt` that holds the weights, the class names, the image preparation and the license. It works
+  on another computer without a connection.
+- `segcraft check` finds labeling mistakes before training: missing masks, wrong sizes, ids without a name, rare classes.
+- Black and white masks and masks with a color palette are read correctly.
+- `segcraft models` lists the trained models with their license and whether commercial use is allowed.
+- Scores per class: IoU, precision and recall.
+- The browser app takes pictures as well as video, compares before and after with a slider, lists the models you trained,
+  and keeps a list of recent results.
+- `--json` for every command, with one format for errors.
+
 ### Changed
-- `segcraft train`, `evaluate`, and `predict` now exit with status 1 and a message on stderr when nothing
-  ran, for example because the input is missing. They used to exit 0. The JSON on stdout is unchanged.
+- The default model is EoMT (MIT license, 133 everyday classes). The SegFormer models that 0.1 used by default are
+  licensed for research only; they are still available as `street-research` and `street-research-large`.
+- Videos are written as H.264, so they play in browsers, and keep the sound of the source.
+- Prediction runs in batches and keeps pixels on the GPU, with reading and encoding in the background.
+- `pip install segcraft` installs everything needed to predict and train. The extras `torch`, `transformers`, `video` and
+  `app` are gone; `web` and `smp` remain.
+- A failed command exits with 2 and says what to do next.
+
+| 0.1 | 0.2 |
+|---|---|
+| `segcraft-web` | `segcraft web` |
+| `segcraft validate` | `segcraft config` |
+| `--preset cityscapes_video`, `cpu_video_demo` | `--model street-research` |
+| `--preset cityscapes_quality_video` | `--model street-research-large` |
+| `--preset pascal_fast_video` | `--model objects-fast` |
+| `--preset pascal_video`, `pascal_quality_video` | `--model objects` |
+| `--preset ade20k_video`, `ade20k_quality_video` | `--model scenes`, or a Hugging Face id |
+| `--preset smp_unet_resnet34` | `--model unet --set model.encoder=resnet34` |
+| `--preset fast_dev`, `quality`, `binary_quickstart` | flags of `segcraft train` |
+| `--local configs/local.yaml` | `--config FILE` |
+| `run_prediction(config)` | `segcraft.predict(source, ...)` |
+| checkpoints from 0.1 | train again; they do not hold the class names |
+
+### Fixed
+- `predict` used the published weights instead of the ones that were just trained unless the checkpoint was set in a
+  second place. A model that scored 0.98 mIoU in training scored 0.18 to 0.40 when used.
+- Classes that appear in neither the labels nor the prediction counted as 0 in mean IoU. A perfect prediction with 2 of 21
+  classes scored 0.095.
+- Masks with a color palette, such as PASCAL VOC and SegCraft's own output, were read as brightness, so ids 0, 1, 2 and 20
+  became 0, 38, 75 and 52.
+- The summary listed only the classes that fit into the panel on the image.
+- Images with the same name in different folders overwrote each other's results.
+- Photos from phones were processed without their rotation.
+
+### Changed since 0.1.7 in the installation
 - The CUDA builds of PyTorch are locked in `uv.lock` as the dependency groups `cu126` and `cu130`, and a `cpu`
   group holds the small CPU build. The launchers on Windows and Linux pick from these.
   `SEGCRAFT_TORCH_INDEX_URL` is gone; use `uv sync --group` or `pip` for another build.
 - `opencv-python` 5.1 is supported.
+- `run.bat` failed on a fresh checkout with an NVIDIA GPU, because the PyTorch version in the lockfile was not
+  in the CUDA index the launcher named.
+- The launcher did not find the GPU with newer NVIDIA drivers, which print "CUDA UMD Version" instead of
+  "CUDA Version", and installed the CPU build without saying so.
+- `run.sh` could mistake another tool on port 8000 for SegCraft, as `run.bat` did before 0.1.7.
 
 ### Security
 - The web app checks that a video URL is a web address before downloading it, and refuses requests made by
   other websites.
 - Updated Transformers to 5.27.1, docutils to 0.23.2, filelock to 4.7.0, and opentelemetry-api to 1.46.2 for
   published advisories.
-
-### Fixed
-- `run.bat` failed on a fresh checkout with an NVIDIA GPU, because the PyTorch version in the lockfile was not
-  in the CUDA index the launcher named.
-- The launcher did not find the GPU with newer NVIDIA drivers, which print "CUDA UMD Version" instead of
-  "CUDA Version", and installed the CPU build without saying so.
-- `run.sh` could mistake another tool on port 8000 for SegCraft, as `run.bat` did before 0.1.7.
-- The side-by-side video labeled every input "Original dashcam". It now says "Original".
-- `segcraft doctor` suggested outdated NumPy and OpenCV versions when an import failed.
-- An explicitly requested local override now fails if the file is missing,
-  instead of silently running with different settings. The CLI still discovers
-  `configs/local.yaml` automatically when it exists.
-- The Python configuration API can use the packaged base configuration without
-  a source checkout; its README and guide examples now work with an installation.
 
 ## [0.1.7] - 2026-10-22
 

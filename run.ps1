@@ -74,10 +74,11 @@ Enter-InstallLock
 Assert-InstallFreeSpace -Path $PSScriptRoot -RequiredGB $(if ($cudaGroup) { 6 } else { 3 })
 if (-not $uv) { $uv = Ensure-Uv }
 Remove-IncompleteVenv $PSScriptRoot
-$syncArgs = @("sync", "--frozen") + $(if ($cudaGroup) {
+$syncArgs = @("sync", "--frozen", "--extra", "web")
+if ($cudaGroup) {
   Write-Host "NVIDIA GPU found: using the $cudaGroup build of PyTorch (a large download the first time)." -ForegroundColor Cyan
-  @("--extra", "app", "--extra", "video", "--extra", "transformers", "--group", $cudaGroup)
-} else { @("--extra", "web") })
+  $syncArgs += @("--group", $cudaGroup)
+}
 if ($Action -eq "repair") { $syncArgs += "--reinstall" }
 Invoke-InstallRetry "dependency synchronization" {
   $result = Invoke-InstallNative $uv $syncArgs
@@ -91,5 +92,5 @@ if (Test-Ready) {
   exit 0
 }
 $env:SEGCRAFT_OPEN_BROWSER = if ($NoBrowser) { "0" } else { "1" }
-& $uv run --frozen --no-sync segcraft-web
+& $uv run --frozen --no-sync segcraft web
 exit $LASTEXITCODE

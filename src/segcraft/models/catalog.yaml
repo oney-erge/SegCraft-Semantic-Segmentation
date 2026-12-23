@@ -1,0 +1,53 @@
+# Trained models that work without any setup. The first one is the default.
+# `commercial` says whether the publisher of the weights allows commercial use. Training data has its own terms.
+
+everyday:
+  about: 133 everyday things and surfaces, such as people, cars, animals, food, furniture, road, sky and trees
+  weights: tue-mps/coco_panoptic_eomt_small_640_2x
+  license: MIT
+  commercial: true
+  trained_on: COCO
+
+everyday-large:
+  about: The same 133 classes with a model four times the size
+  weights: tue-mps/coco_panoptic_eomt_base_640_2x
+  license: MIT
+  commercial: true
+  trained_on: COCO
+
+objects-fast:
+  about: 20 common objects on a plain background; the quickest choice without a GPU
+  weights: lraspp_mobilenet_v3_large
+  license: BSD-3-Clause
+  commercial: true
+  trained_on: COCO images with Pascal VOC classes
+
+objects:
+  about: 20 common objects on a plain background
+  weights: deeplabv3_resnet50
+  license: BSD-3-Clause
+  commercial: true
+  trained_on: COCO images with Pascal VOC classes
+
+scenes:
+  about: 150 indoor and outdoor surfaces and objects, such as wall, floor, water, stairs and lamp
+  weights: openmmlab/upernet-convnext-tiny
+  license: MIT
+  commercial: true
+  trained_on: ADE20K, whose images are offered for non-commercial research
+
+street-research:
+  about: 19 street classes, with separate poles, signs and riders
+  weights: nvidia/segformer-b0-finetuned-cityscapes-1024-1024
+  license: NVIDIA Source Code License for SegFormer
+  commercial: false
+  trained_on: Cityscapes, which is limited to non-commercial use
+  image_size: [512, 1024]
+
+street-research-large:
+  about: The same 19 street classes with a larger model
+  weights: nvidia/segformer-b2-finetuned-cityscapes-1024-1024
+  license: NVIDIA Source Code License for SegFormer
+  commercial: false
+  trained_on: Cityscapes, which is limited to non-commercial use
+  image_size: [512, 1024]

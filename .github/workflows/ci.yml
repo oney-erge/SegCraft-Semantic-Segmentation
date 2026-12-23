@@ -55,64 +55,43 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - run: uv sync --frozen --extra app --extra video --extra transformers --extra smp --extra dev --group cpu
+      - run: uv sync --frozen --extra web --extra smp --extra dev --group cpu
       - run: uv run --frozen --no-sync pytest
       - name: Every locked CUDA build can be installed here
         shell: bash
         run: |
           for group in $(sed -n 's/^\(cu[0-9]*\) *=.*/\1/p' pyproject.toml); do
-            uv sync --frozen --dry-run --extra app --extra video --extra transformers --group "$group"
+            uv sync --frozen --dry-run --extra web --group "$group"
           done
 
-  # The core must import and test without PyTorch or any other optional package.
-  test:
+  # What a new user gets from pip: the built package on its own, away from the source, with the newest packages.
+  package:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.11'
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Build and check
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-      - name: Run tests
-        run: python -m pytest
-
-  optional-smoke:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: torch
-            extras: torch
-            command: pytest tests/test_prediction_real.py
-          - name: video
-            extras: video
-            command: python -c "import cv2, yt_dlp; import segcraft.video"
-          - name: app
-            extras: app
-            command: python -c "from segcraft.webapp import create_app; app = create_app(); print(app.title)"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.11'
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install ${{ matrix.name }} extras
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          uvx twine check "$RUNNER_TEMP/dist/"*
+      - name: Install and use it
+        working-directory: ${{ runner.temp }}
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev,${{ matrix.extras }}]"
-      - name: Smoke ${{ matrix.name }}
-        run: ${{ matrix.command }}
+          uv venv --python 3.12 fresh
+          wheel=$(ls dist/*.whl)
+          uv pip install --python fresh --torch-backend cpu "$wheel[web]"
+          fresh/bin/segcraft doctor
+          fresh/bin/segcraft models
+          fresh/bin/segcraft predict https://127.0.0.1:9/none 2>&1 | grep -q "could not be downloaded"
+          fresh/bin/segcraft web --no-browser --port 8123 &
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:8123/ | grep -q "Choose pictures or a video" && exit 0
+            sleep 1
+          done
+          exit 1
 
   docker-smoke:
     runs-on: ubuntu-latest

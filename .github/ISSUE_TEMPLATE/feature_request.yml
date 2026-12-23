@@ -14,9 +14,9 @@ body:
     id: idea
     attributes:
       label: What would you like SegCraft to do?
-      description: SegCraft keeps the CLI, Python API, and web app on one configuration. If it needs a new setting, say where it would live.
+      description: It should work the same from the command line, Python and the browser app.
   - type: textarea
     id: alternatives
     attributes:
       label: What have you tried?
-      description: Existing presets, configuration, or other tools.
+      description: Other models, settings, or other tools.

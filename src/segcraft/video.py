@@ -1,31 +1,39 @@
-"""Small video helpers used by the examples."""
+"""Read and write video, and download one from a link."""
 
 from __future__ import annotations
 
-import hashlib
-import json
-import shutil
 import subprocess
 import sys
+import threading
 import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
-from segcraft.data import list_image_files
-from segcraft.runtime import INSTALL_HINTS
+import numpy as np
+
+from segcraft.errors import Canceled, InputError
 
 
-VIDEO_EXTENSIONS = (".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v")
-DEFAULT_YOUTUBE_FORMAT = "mp4[height<=360]/mp4/best"
+@dataclass(frozen=True)
+class VideoInfo:
+    width: int
+    height: int
+    fps: float
+    frames: int  # 0 when the file does not say
+    audio: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
-class DownloadCancelled(RuntimeError):
-    """Raised when a cancellable download is stopped by the caller."""
+def is_url(text: str) -> bool:
+    return "://" in text
 
 
-def validate_video_url(url: str) -> str:
-    """Return a stripped http(s) URL, or raise ValueError with a message for the user."""
+def check_url(url: str) -> str:
+    """Return a clean http(s) address, or raise an InputError that says what is wrong."""
     url = url.strip()
     try:
         parts = urlsplit(url)
@@ -33,525 +41,150 @@ def validate_video_url(url: str) -> str:
     except ValueError:
         valid = False
     if not valid:
-        raise ValueError("Enter a full video URL that starts with https:// or http://.")
+        raise InputError("Enter a full video address that starts with https:// or http://.")
     return url
 
 
-def download_youtube(
-    url: str,
-    output_path: str | Path,
-    *,
-    format_selector: str = DEFAULT_YOUTUBE_FORMAT,
-    cache_dir: str | Path | None = None,
-    use_cache: bool = True,
-    should_stop: Callable[[], bool] | None = None,
-) -> Path:
-    """Download a YouTube video with yt-dlp and return the output path."""
-    url = validate_video_url(url)
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+def ffmpeg() -> str:
+    """Path of the ffmpeg program that comes with the imageio-ffmpeg package."""
+    from imageio_ffmpeg import get_ffmpeg_exe
 
-    metadata = {"url": url, "format_selector": format_selector}
-    output_metadata_path = _download_metadata_path(output_path)
-    if use_cache and _download_matches(output_path, output_metadata_path, metadata):
-        return output_path
-
-    cache_path = None
-    cache_metadata_path = None
-    if use_cache and cache_dir is not None:
-        cache_path = _cached_download_path(cache_dir, url, format_selector, output_path.suffix or ".mp4")
-        cache_metadata_path = _download_metadata_path(cache_path)
-        if _download_matches(cache_path, cache_metadata_path, metadata):
-            shutil.copy2(cache_path, output_path)
-            _write_json(output_metadata_path, metadata)
-            return output_path
-
-    command = [
-        sys.executable,
-        "-m",
-        "yt_dlp",
-        "-f",
-        format_selector,
-        "-o",
-        str(output_path),
-        "--",  # everything after this is a URL, never an option
-        url,
-    ]
-    _run_download(command, should_stop=should_stop)
-    _write_json(output_metadata_path, metadata)
-
-    if cache_path is not None and cache_metadata_path is not None and _usable_file(output_path):
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(output_path, cache_path)
-        _write_json(cache_metadata_path, metadata)
-
-    return output_path
+    return get_ffmpeg_exe()
 
 
-def _run_download(command: list[str], *, should_stop: Callable[[], bool] | None = None) -> None:
-    if should_stop is None:
-        subprocess.run(command, check=True)
-        return
+def read_info(path: str | Path) -> VideoInfo:
+    import cv2
 
-    process = subprocess.Popen(command)
-    while True:
-        return_code = process.poll()
-        if return_code is not None:
-            if return_code != 0:
-                raise subprocess.CalledProcessError(return_code, command)
+    capture = _open(path)
+    try:
+        frame_ok, frame = capture.read()  # the first frame has the size after rotation, which the header may not
+        if not frame_ok:
+            raise InputError(f"No frames could be read from {path}.")
+        fps = float(capture.get(cv2.CAP_PROP_FPS) or 0)
+        frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    finally:
+        capture.release()
+    listing = subprocess.run([ffmpeg(), "-hide_banner", "-i", str(path)], capture_output=True, text=True, errors="replace")
+    return VideoInfo(frame.shape[1], frame.shape[0], fps if 0 < fps <= 1000 else 30.0, max(frames, 0), " Audio: " in listing.stderr)
+
+
+def read_frames(path: str | Path, *, every: int = 1, max_frames: int | None = None) -> Iterator[np.ndarray]:
+    """Yield RGB frames. Skipped frames are not decoded into pixels."""
+    import cv2
+
+    capture = _open(path)
+    index = given = 0
+    try:
+        while (max_frames is None or given < max_frames) and capture.grab():
+            if index % every == 0:
+                frame_ok, frame = capture.retrieve()
+                if not frame_ok:
+                    break
+                yield cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                given += 1
+            index += 1
+    finally:
+        capture.release()
+
+
+class VideoWriter:
+    """Write H.264 videos that play in browsers and phones, with the sound of the source.
+
+    Each frame passed to `write` can be wider than one video. `views` says which part of it belongs in which file, so
+    several files are encoded in one pass by one program.
+    """
+
+    def __init__(self, views: dict[Path, tuple[int, int]], height: int, fps: float, *, sound_from: Path | None = None) -> None:
+        self.paths = list(views)
+        width = max(left + wide for left, wide in views.values())
+        self.shape = (height, width, 3)
+        names = [f"v{index}" for index in range(len(views))]
+        cuts = [f"[0:v]split={len(views)}" + "".join(f"[s{name}]" for name in names)]
+        for name, (left, wide) in zip(names, views.values()):  # H.264 needs even sides
+            cuts.append(f"[s{name}]crop={wide - wide % 2}:{height - height % 2}:{left}:0[{name}]")
+        command = [ffmpeg(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"]
+        command += ["-s", f"{width}x{height}", "-r", f"{fps:.6f}", "-i", "pipe:0"]
+        if sound_from is not None:
+            command += ["-i", str(sound_from)]
+        command += ["-filter_complex", ";".join(cuts)]
+        for name, path in zip(names, views):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            command += ["-map", f"[{name}]"]
+            if sound_from is not None:
+                command += ["-map", "1:a:0", "-c:a", "aac", "-shortest"]
+            command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]
+            command += ["-movflags", "+faststart", str(path)]
+        self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        self._errors: list[bytes] = []
+        self._reader = threading.Thread(target=lambda: self._errors.append(self._process.stderr.read()), daemon=True)
+        self._reader.start()
+
+    def write(self, frame: np.ndarray) -> None:
+        if frame.shape != self.shape:
+            raise ValueError(f"expected a frame of {self.shape}, got {frame.shape}")
+        try:
+            self._process.stdin.write(memoryview(np.ascontiguousarray(frame)))
+        except OSError:
+            self._finish()
+
+    def __enter__(self) -> "VideoWriter":
+        return self
+
+    def __exit__(self, kind: Any, error: Any, trace: Any) -> None:
+        if kind is None:
+            self._finish()
             return
-        if should_stop():
-            process.terminate()
+        self._process.kill()
+        self._process.wait()
+        for path in self.paths:  # a stopped or failed run leaves no half-written video behind
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:  # pragma: no cover - depends on yt-dlp process state
-                process.kill()
-                process.wait()
-            raise DownloadCancelled("Download was canceled.")
-        time.sleep(0.5)
-
-
-def _cached_download_path(cache_dir: str | Path, url: str, format_selector: str, suffix: str) -> Path:
-    key = hashlib.sha256(f"{url}\n{format_selector}".encode("utf-8")).hexdigest()[:24]
-    safe_suffix = suffix if suffix.startswith(".") else f".{suffix}"
-    return Path(cache_dir) / f"{key}{safe_suffix}"
-
-
-def _download_metadata_path(video_path: Path) -> Path:
-    return video_path.with_name(f"{video_path.name}.segcraft-download.json")
-
-
-def _download_matches(video_path: Path, metadata_path: Path, expected: dict[str, str]) -> bool:
-    if not _usable_file(video_path) or not metadata_path.exists():
-        return False
-    try:
-        actual = json.loads(metadata_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return all(actual.get(key) == value for key, value in expected.items())
-
-
-def _usable_file(path: Path) -> bool:
-    try:
-        return path.exists() and path.is_file() and path.stat().st_size > 0
-    except OSError:
-        return False
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-
-
-def is_video_file(path: str | Path) -> bool:
-    """Return true when a path looks like a video file SegCraft can stream."""
-    return Path(path).suffix.lower() in VIDEO_EXTENSIONS
-
-
-def probe_video(video_path: str | Path) -> dict[str, Any]:
-    """Read basic video metadata with OpenCV."""
-    cv2 = _cv2()
-    video_path = Path(video_path)
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise FileNotFoundError(f"Could not open video: {video_path}")
-    try:
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    finally:
-        cap.release()
-
-    duration_seconds = (frame_count / fps) if fps > 0 and frame_count > 0 else 0.0
-    return {
-        "video_path": str(video_path),
-        "fps": round(fps, 3),
-        "frame_count": frame_count,
-        "duration_seconds": round(duration_seconds, 3),
-        "size": [width, height],
-        "has_audio": _has_audio(video_path),
-    }
-
-
-def extract_frames(
-    video_path: str | Path,
-    output_dir: str | Path,
-    *,
-    every_seconds: float = 1.0,
-    max_frames: int | None = None,
-    clear: bool = True,
-) -> dict[str, Any]:
-    """Extract frames from a video at a simple fixed interval."""
-    cv2 = _cv2()
-    video_path = Path(video_path)
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    if clear:
-        for old_file in output_dir.glob("*.jpg"):
-            old_file.unlink()
-
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise FileNotFoundError(f"Could not open video: {video_path}")
-
-    fps = cap.get(cv2.CAP_PROP_FPS) or 0
-    frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    step = max(int(round(fps * every_seconds)), 1)
-
-    saved = 0
-    index = 0
-    while max_frames is None or saved < max_frames:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        if index % step == 0:
-            cv2.imwrite(str(output_dir / f"frame_{saved:04d}.jpg"), frame)
-            saved += 1
-        index += 1
-    cap.release()
-
-    return {
-        "video_path": str(video_path),
-        "frames_dir": str(output_dir),
-        "fps": round(float(fps), 2),
-        "frame_count": frame_count,
-        "size": [width, height],
-        "saved_frames": saved,
-    }
-
-
-def mux_audio_from_source(
-    source_video: str | Path,
-    silent_video: str | Path,
-    output_path: str | Path,
-) -> dict[str, Any]:
-    """Copy source audio into an overlay video when ffmpeg is available."""
-    source_video = Path(source_video)
-    silent_video = Path(silent_video)
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        _replace_file(silent_video, output_path)
-        return {
-            "status": "ffmpeg_missing",
-            "preserved": False,
-            "message": "ffmpeg was not found; wrote the overlay video without source audio.",
-        }
-
-    command = [
-        ffmpeg,
-        "-y",
-        "-i",
-        str(silent_video),
-        "-i",
-        str(source_video),
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0?",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-shortest",
-        str(output_path),
-    ]
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0 or not output_path.exists():
-        _replace_file(silent_video, output_path)
-        return {
-            "status": "mux_failed",
-            "preserved": False,
-            "message": "ffmpeg could not mux source audio; wrote the overlay video without audio.",
-        }
-
-    try:
-        silent_video.unlink()
-    except FileNotFoundError:
-        pass
-
-    preserved = _has_audio(output_path)
-    if preserved is None:
-        message = "Audio preservation could not be verified; ffprobe was unavailable or failed."
-    elif preserved:
-        message = "Source audio was muxed into the overlay video."
-    else:
-        message = "No readable source audio stream was found; wrote the overlay video without audio."
-    return {
-        "status": "completed",
-        "preserved": preserved,
-        "message": message,
-    }
-
-
-def copy_video_file(
-    source_video: str | Path,
-    output_path: str | Path,
-    *,
-    verify: bool = True,
-) -> dict[str, Any]:
-    """Copy the source video next to prediction outputs for easy comparison."""
-    source_video = Path(source_video)
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    if source_video.resolve() != output_path.resolve():
-        shutil.copy2(source_video, output_path)
-
-    if verify:
-        _verify_video(output_path)
-
-    metadata = probe_video(output_path)
-    metadata["source_path"] = str(source_video)
-    return metadata
-
-
-def write_side_by_side_video(
-    left_video: str | Path,
-    right_video: str | Path,
-    output_path: str | Path,
-    *,
-    fps: float | None = None,
-    codec: str | None = None,
-    left_label: str = "Original",
-    right_label: str = "SegCraft overlay",
-    verify: bool = True,
-) -> dict[str, Any]:
-    """Write a side-by-side comparison video from two readable video files."""
-    cv2 = _cv2()
-    left_video = Path(left_video)
-    right_video = Path(right_video)
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    left = cv2.VideoCapture(str(left_video))
-    right = cv2.VideoCapture(str(right_video))
-    if not left.isOpened():
-        raise FileNotFoundError(f"Could not open video: {left_video}")
-    if not right.isOpened():
-        left.release()
-        raise FileNotFoundError(f"Could not open video: {right_video}")
-
-    chosen_fps = fps or right.get(cv2.CAP_PROP_FPS) or left.get(cv2.CAP_PROP_FPS) or 6.0
-    ok_left, left_frame = left.read()
-    ok_right, right_frame = right.read()
-    if not ok_left or left_frame is None or not ok_right or right_frame is None:
-        left.release()
-        right.release()
-        raise RuntimeError("Could not read the first frames for comparison video")
-
-    target_height, target_width = right_frame.shape[:2]
-    target_width, target_height = _even_size(target_width, target_height)
-    output_size = (target_width * 2, target_height)
-    chosen_codec = codec or _default_codec(output_path)
-    writer = cv2.VideoWriter(
-        str(output_path),
-        cv2.VideoWriter_fourcc(*chosen_codec),
-        chosen_fps,
-        output_size,
-    )
-    if not writer.isOpened():
-        left.release()
-        right.release()
-        raise RuntimeError(f"Could not open video writer for {output_path} with codec {chosen_codec}")
-
-    frames = 0
-    try:
-        while ok_left and ok_right:
-            left_prepared = _prepare_comparison_frame(left_frame, target_width, target_height)
-            right_prepared = _prepare_comparison_frame(right_frame, target_width, target_height)
-            _draw_video_label(left_prepared, left_label)
-            _draw_video_label(right_prepared, right_label)
-            writer.write(cv2.hconcat([left_prepared, right_prepared]))
-            frames += 1
-            ok_left, left_frame = left.read()
-            ok_right, right_frame = right.read()
-    finally:
-        writer.release()
-        left.release()
-        right.release()
-
-    if frames < 1:
-        raise RuntimeError(f"No frames were written to comparison video: {output_path}")
-    if verify:
-        _verify_video(output_path)
-
-    return {
-        "video_path": str(output_path),
-        "frames": frames,
-        "fps": float(chosen_fps),
-        "duration_seconds": round(frames / float(chosen_fps), 3) if chosen_fps else None,
-        "size": [output_size[0], output_size[1]],
-        "codec": chosen_codec,
-        "left_video": str(left_video),
-        "right_video": str(right_video),
-    }
-
-
-def write_video_from_images(
-    image_dir: str | Path,
-    output_path: str | Path,
-    *,
-    fps: float = 6.0,
-    codec: str | None = None,
-    verify: bool = True,
-) -> dict[str, Any]:
-    """Write a video from a folder of sorted image files."""
-    cv2 = _cv2()
-    image_paths = list_image_files(image_dir)
-    if not image_paths:
-        raise ValueError(f"No images found under: {image_dir}")
-
-    first = cv2.imread(str(image_paths[0]))
-    if first is None:
-        raise ValueError(f"Could not read image: {image_paths[0]}")
-
-    height, width = first.shape[:2]
-    if width % 2:
-        width -= 1
-    if height % 2:
-        height -= 1
-
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    chosen_codec = codec or _default_codec(output_path)
-    writer = cv2.VideoWriter(
-        str(output_path),
-        cv2.VideoWriter_fourcc(*chosen_codec),
-        fps,
-        (width, height),
-    )
-    if not writer.isOpened():
-        raise RuntimeError(f"Could not open video writer for {output_path} with codec {chosen_codec}")
-
-    try:
-        for image_path in image_paths:
-            frame = cv2.imread(str(image_path))
-            if frame is None:
-                raise ValueError(f"Could not read image: {image_path}")
-            if frame.shape[:2] != (height, width):
-                frame = cv2.resize(frame, (width, height))
-            writer.write(frame)
-    finally:
-        writer.release()
-
-    if verify:
-        _verify_video(output_path)
-
-    return {
-        "video_path": str(output_path),
-        "frames": len(image_paths),
-        "fps": fps,
-        "size": [width, height],
-        "codec": chosen_codec,
-    }
-
-
-def verify_video(path: str | Path) -> None:
-    """Raise when a written video cannot be read back."""
-    _verify_video(Path(path))
-
-
-def _replace_file(source: Path, target: Path) -> None:
-    if source.resolve() == target.resolve():
-        return
-    if target.exists():
-        target.unlink()
-    source.replace(target)
-
-
-def _even_size(width: int, height: int) -> tuple[int, int]:
-    width = max(width - (width % 2), 2)
-    height = max(height - (height % 2), 2)
-    return width, height
-
-
-def _prepare_comparison_frame(frame: Any, width: int, height: int) -> Any:
-    cv2 = _cv2()
-    if frame.shape[:2] != (height, width):
-        frame = cv2.resize(frame, (width, height))
-    if width % 2 or height % 2:
-        frame = frame[: height - (height % 2), : width - (width % 2)]
-    return frame
-
-
-def _draw_video_label(frame: Any, label: str) -> None:
-    cv2 = _cv2()
-    x0, y0 = 10, 10
-    font = cv2.FONT_HERSHEY_SIMPLEX
-    scale = 0.55
-    thickness = 1
-    (text_width, text_height), baseline = cv2.getTextSize(label, font, scale, thickness)
-    cv2.rectangle(
-        frame,
-        (x0 - 4, y0 - 4),
-        (x0 + text_width + 8, y0 + text_height + baseline + 8),
-        (0, 0, 0),
-        -1,
-    )
-    cv2.putText(
-        frame,
-        label,
-        (x0, y0 + text_height + 2),
-        font,
-        scale,
-        (255, 255, 255),
-        thickness,
-        cv2.LINE_AA,
-    )
-
-
-def _has_audio(video_path: Path) -> bool | None:
-    ffprobe = shutil.which("ffprobe")
-    if ffprobe is None:
-        return None
-
-    command = [
-        ffprobe,
-        "-v",
-        "error",
-        "-select_streams",
-        "a:0",
-        "-show_entries",
-        "stream=codec_type",
-        "-of",
-        "csv=p=0",
-        str(video_path),
-    ]
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0:
-        return None
-    return "audio" in result.stdout.lower()
-
-
-def _default_codec(output_path: Path) -> str:
-    if output_path.suffix.lower() == ".avi":
-        return "MJPG"
-    return "mp4v"
-
-
-def _verify_video(path: Path) -> None:
-    cv2 = _cv2()
-    cap = cv2.VideoCapture(str(path))
-    try:
-        ok, frame = cap.read()
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        if not cap.isOpened() or not ok or frame is None or frame_count < 1:
-            raise RuntimeError(f"Video was written but could not be read back: {path}")
-    finally:
-        cap.release()
-
-
-def _cv2() -> Any:
-    try:
-        import cv2
-    except ModuleNotFoundError as exc:
-        raise ModuleNotFoundError(
-            f"Video helpers require OpenCV. {INSTALL_HINTS['video']}"
-        ) from exc
-    return cv2
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # open in another program, which is often why writing failed; the first error says so
+
+    def _finish(self) -> None:
+        try:
+            self._process.stdin.close()
+        except OSError:
+            pass  # ffmpeg already stopped; its exit code and message follow
+        code = self._process.wait()
+        self._reader.join()
+        if code != 0:
+            message = b"".join(self._errors).decode(errors="replace").strip()
+            raise InputError(f"The video could not be written: {message or f'ffmpeg stopped with code {code}'}")
+
+
+def download(url: str, folder: str | Path, *, should_stop: Callable[[], bool] | None = None) -> Path:
+    """Download the video at a link (YouTube and the other sites yt-dlp supports) and return the file."""
+    url = check_url(url)
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-progress", "--ffmpeg-location", ffmpeg()]
+    command += ["-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720]/b", "--merge-output-format", "mp4"]
+    command += ["--print", "after_move:filepath", "-o", str(folder / "%(id)s.%(ext)s")]
+    command += ["--", url]  # everything after "--" is an address, never an option
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    result: list[tuple[str, str]] = []
+    reader = threading.Thread(target=lambda: result.append(process.communicate()), daemon=True)
+    reader.start()
+    while reader.is_alive():
+        if should_stop and should_stop():
+            process.kill()
+            reader.join()
+            raise Canceled("Stopped while downloading.")
+        time.sleep(0.2)
+    output, errors = result[0]
+    if process.returncode != 0 or not output.strip():
+        reason = next((line for line in reversed(errors.splitlines()) if line.startswith("ERROR")), "no video was found")
+        raise InputError(f"The video could not be downloaded: {reason.removeprefix('ERROR: ')}")
+    return Path(output.strip().splitlines()[-1])
+
+
+def _open(path: str | Path) -> Any:
+    import cv2
+
+    capture = cv2.VideoCapture(str(path))
+    if not capture.isOpened():
+        capture.release()
+        raise InputError(f"Could not open the video {path}.")
+    return capture

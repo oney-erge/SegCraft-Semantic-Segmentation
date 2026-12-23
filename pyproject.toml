@@ -4,14 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "segcraft"
-version = "0.1.7"
-description = "A config-first toolkit for semantic segmentation training, evaluation, and image/video inference."
+version = "0.2.0"
+description = "Image and video segmentation you own: label every pixel with a trained model, or train one on your own images."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE.md"]
 authors = [{ name = "oney-erge" }]
-keywords = ["semantic-segmentation", "computer-vision", "pytorch", "video", "segmentation"]
+keywords = [
+  "semantic-segmentation", "image-segmentation", "video-segmentation", "computer-vision", "pytorch",
+  "fine-tuning", "custom-dataset", "masks", "eomt", "segmentation",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -19,11 +22,21 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Scientific/Engineering :: Image Processing",
 ]
 dependencies = [
-  "PyYAML>=6.0",
+  "imageio-ffmpeg>=0.5,<1",
+  "numpy>=1.26,<3",
+  "opencv-python>=4.8,<6",
+  "pillow>=13,<14",
+  "PyYAML>=6",
+  "scipy>=1.11,<2",
+  "torch>=2.4,<3",
+  "torchvision>=0.19,<1",
+  "transformers>=5.5,<6",
+  "yt-dlp>=2024.1",
 ]
 
 [project.urls]
@@ -33,38 +46,13 @@ Issues = "https://github.com/oney-erge/SegCraft-Semantic-Segmentation/issues"
 Changelog = "https://github.com/oney-erge/SegCraft-Semantic-Segmentation/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-torch = [
-  "numpy>=1.26,<3.0",
-  "pillow>=13.0,<14",
-  "torch>=2.2,<3",
-  "torchvision>=0.17,<1",
+web = [
+  "fastapi>=0.115,<1",
+  "python-multipart>=0.0.9,<0.1",
+  "uvicorn[standard]>=0.30,<1",
 ]
 smp = [
   "segmentation-models-pytorch>=0.3.3,<0.7",
-]
-transformers = [
-  "transformers>=5.5,<6",
-]
-video = [
-  "opencv-python>=4.8,<6",
-  "yt-dlp>=2024.1",
-]
-app = [
-  "fastapi>=0.115,<1",
-  "python-multipart>=0.0.9,<0.1",
-  "uvicorn[standard]>=0.30,<1",
-]
-web = [
-  "numpy>=1.26,<3.0",
-  "pillow>=13.0,<14",
-  "torch>=2.2,<3",
-  "torchvision>=0.17,<1",
-  "transformers>=5.5,<6",
-  "opencv-python>=4.8,<6",
-  "yt-dlp>=2024.1",
-  "fastapi>=0.115,<1",
-  "python-multipart>=0.0.9,<0.1",
-  "uvicorn[standard]>=0.30,<1",
 ]
 dev = [
   "pytest>=9.0.3,<10",
@@ -76,20 +64,20 @@ dev = [
   "rich>=13,<16",
 ]
 
+[project.scripts]
+segcraft = "segcraft.cli.main:main"
+
 # PyTorch builds for the launchers and CI. The PyPI wheel is CPU-only on Windows and carries CUDA on Linux,
 # so each group takes torch from the PyTorch index of one build instead. The versions live in uv.lock like
 # every other dependency: a combination an index does not have cannot be locked. The launcher picks the
 # newest cuNNN group the NVIDIA driver supports; to support another one, add its group, source and index.
 [dependency-groups]
-cpu = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
-cu126 = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
-cu130 = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
+cpu = ["torch", "torchvision"]
+cu126 = ["torch", "torchvision"]
+cu130 = ["torch", "torchvision"]
 
 [tool.uv]
-conflicts = [
-  [{ extra = "torch" }, { group = "cpu" }, { group = "cu126" }, { group = "cu130" }],
-  [{ extra = "web" }, { group = "cpu" }, { group = "cu126" }, { group = "cu130" }],
-]
+conflicts = [[{ group = "cpu" }, { group = "cu126" }, { group = "cu130" }]]
 
 [tool.uv.sources]
 torch = [
@@ -118,16 +106,12 @@ name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
-[project.scripts]
-segcraft = "segcraft.cli.main:main"
-segcraft-web = "segcraft.webapp:main"
-
 [tool.setuptools]
-package-dir = {"" = "src"}
+package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+namespaces = false
 
 [tool.setuptools.package-data]
-"segcraft.templates" = ["*.yaml"]
-"segcraft.templates.presets" = ["*.yaml"]
+segcraft = ["web/index.html", "models/catalog.yaml"]

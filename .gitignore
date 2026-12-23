@@ -8,7 +8,7 @@ __pycache__/
 /data/
 outputs/
 /legacy/
-configs/local.yaml
+*.pt
 .ipynb_checkpoints/
 
 # Local assistant state

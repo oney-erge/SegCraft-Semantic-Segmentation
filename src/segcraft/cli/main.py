@@ -1,97 +1,306 @@
-"""Command line interface for SegCraft."""
+"""The `segcraft` command. Each subcommand only reads its arguments and calls the function of the same name in `segcraft.api`."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import time
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Callable
 
-from segcraft import __version__, evaluate, load_config, predict, train
-from segcraft.config.loader import resolve_config_path
-from segcraft.runtime import collect_runtime_diagnostics, format_runtime_diagnostics
+from segcraft import __version__, api
+from segcraft.config import Config, load_config, parse_assignment
+from segcraft.errors import InputError, SegCraftError
+
+EPILOG = """examples:
+  segcraft predict photo.jpg
+  segcraft predict drive.mp4 --max-seconds 10
+  segcraft train --images data/images --masks data/masks --classes background,crack
+  segcraft predict new_photos/ --model outputs/train/model.pt
+"""
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="segcraft",
-        description="SegCraft: config-driven semantic segmentation framework",
+        description="Label every pixel of images and videos, and train a model on your own classes.",
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument(
-        "mode",
-        nargs="?",
-        choices=["validate", "train", "evaluate", "predict", "doctor"],
-        default="validate",
-        help="Execution mode. Default is validate.",
-    )
-    parser.add_argument(
-        "--config",
-        type=Path,
-        default=None,
-        help=(
-            "Base config YAML. Defaults to configs/base.yaml when present, "
-            "otherwise uses the packaged base config."
-        ),
-    )
-    parser.add_argument(
-        "--preset",
-        type=Path,
-        default=None,
-        help="Optional preset name or YAML path (e.g. fast_dev or configs/presets/fast_dev.yaml).",
-    )
-    parser.add_argument(
-        "--local",
-        type=Path,
-        default=None,
-        help="Machine-local override YAML; an explicitly supplied path must exist.",
-    )
-    parser.add_argument("--print-config", action="store_true")
     parser.add_argument("--version", action="version", version=f"segcraft {__version__}")
+    commands = parser.add_subparsers(dest="command", metavar="command", required=True)
+
+    common = argparse.ArgumentParser(add_help=False)
+    group = common.add_argument_group("settings")
+    group.add_argument("--config", type=Path, metavar="FILE", help="YAML file with settings; flags win over it")
+    group.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="any setting from `segcraft config`")
+    common.add_argument("--json", action="store_true", help="print the full summary as JSON and nothing else")
+
+    using = argparse.ArgumentParser(add_help=False)
+    using.add_argument("--model", metavar="MODEL", help="a name from `segcraft models`, a model file, or a Hugging Face id")
+    using.add_argument("--output", type=Path, metavar="FOLDER", help="where the results go")
+    using.add_argument("--device", metavar="DEVICE", help="auto (default), cpu or cuda")
+    using.add_argument("--size", type=_size, metavar="HxW", help="size the model works at, for example 512x512")
+
+    labeled = argparse.ArgumentParser(add_help=False)
+    labeled.add_argument("--images", type=Path, metavar="FOLDER", help="images")
+    labeled.add_argument("--masks", type=Path, metavar="FOLDER", help="masks with the same file names, one class id per pixel")
+
+    predict = commands.add_parser("predict", parents=[using, common], help="label images or a video")
+    predict.add_argument("source", help="an image, a folder of images, a video, or a video link")
+    predict.add_argument("--max-seconds", type=float, metavar="N", help="stop after N seconds of video")
+    predict.add_argument("--every", type=int, metavar="N", help="use every Nth video frame")
+    predict.add_argument("--save-masks", action=argparse.BooleanOptionalAction, default=None, help="write class ids as PNG")
+
+    train = commands.add_parser("train", parents=[labeled, using, common], help="train on your own images and masks")
+    train.add_argument("--classes", type=_classes, metavar="A,B,C", help="class names starting with id 0, or a text file")
+    train.add_argument("--val-images", type=Path, metavar="FOLDER", help="images to score on (default: a fifth of --images)")
+    train.add_argument("--val-masks", type=Path, metavar="FOLDER", help="masks for --val-images")
+    train.add_argument("--epochs", type=int, metavar="N", help="passes over the images (default: 30)")
+    train.add_argument("--batch-size", type=int, metavar="N", help="images per step (default: 4)")
+    train.add_argument("--learning-rate", type=float, metavar="X", help="default: 0.0001")
+    train.add_argument("--resume", type=Path, metavar="FILE", help="continue from a last.pt file")
+
+    commands.add_parser("evaluate", parents=[labeled, using, common], help="score a model against labeled images")
+
+    check = commands.add_parser("check", parents=[labeled, common], help="find mistakes in labeled data before training")
+    check.add_argument("--classes", type=_classes, metavar="A,B,C", help="class names starting with id 0, or a text file")
+
+    listing = commands.add_parser("models", help="list the trained models")
+    listing.add_argument("--json", action="store_true", help="print as JSON")
+    commands.add_parser("config", parents=[common], help="print every setting and its value as YAML")
+    doctor = commands.add_parser("doctor", help="show versions and whether a GPU can be used")
+    doctor.add_argument("--json", action="store_true", help="print as JSON")
+    web = commands.add_parser("web", help="open SegCraft in the browser")
+    web.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     return parser
 
 
-def main() -> int:
-    parser = build_parser()
-    args = parser.parse_args()
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    args = None
+    try:
+        if argv[:1] == ["web"]:
+            from segcraft.webapp import main as serve
 
-    if args.mode == "doctor":
-        print(format_runtime_diagnostics(collect_runtime_diagnostics()))
+            return serve(argv[1:])
+        args = build_parser().parse_args(argv)
+        return COMMANDS[args.command](args)
+    except SegCraftError as error:
+        if getattr(args, "json", False):
+            print(json.dumps(error.to_dict(), indent=2))
+        print(f"\nsegcraft: {error.message}", *([error.hint] if error.hint else []), sep="\n  ", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nsegcraft: stopped.", file=sys.stderr)
+        return 130
+
+
+def _settings(args: argparse.Namespace) -> Config:
+    return load_config(args.config).with_values(dict(parse_assignment(text) for text in args.set))
+
+
+def _predict(args: argparse.Namespace) -> int:
+    summary = _run(
+        args,
+        api.predict,
+        args.source,
+        max_seconds=args.max_seconds,
+        every=args.every,
+        save_masks=args.save_masks,
+        **_using(args),
+    )
+    if not args.json:
+        count = summary.get("frames") or summary.get("images")
+        print(f"{count} {'frames' if 'frames' in summary else 'images'} in {summary['seconds']:.1f} s on {summary['device']}")
+        _print_classes(summary["classes"][:10], "percent", "%")
+        _print_end(summary)
+    return 0
+
+
+def _train(args: argparse.Namespace) -> int:
+    summary = _run(
+        args,
+        api.train,
+        args.images,
+        args.masks,
+        classes=args.classes,
+        val_images=args.val_images,
+        val_masks=args.val_masks,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        resume=args.resume,
+        **_using(args),
+    )
+    if not args.json:
+        best = summary["best"]
+        if best["miou"] is not None:
+            print(f"Best score: {best['miou']:.3f} mIoU in epoch {best['epoch']}")
+            _print_classes(best["classes"], "iou", " IoU")
+        _print_end(summary)
+        print(f"\nTry it:\n  segcraft predict YOUR_IMAGE --model {summary['files']['model']}")
+    return 0
+
+
+def _evaluate(args: argparse.Namespace) -> int:
+    summary = _run(args, api.evaluate, args.images, args.masks, **_using(args))
+    if not args.json:
+        print(f"{summary['miou']:.3f} mIoU and {summary['pixel_accuracy']:.1%} of pixels right on {summary['images']} images")
+        _print_classes(summary["classes"], "iou", " IoU")
+        _print_end(summary)
+    return 0
+
+
+def _check(args: argparse.Namespace) -> int:
+    if not args.images or not args.masks:
+        raise InputError("Both an image folder and a mask folder are needed.", hint="Use --images and --masks.")
+    summary = _run(args, api.check_data, args.images, args.masks, classes=args.classes)
+    if not args.json:
+        print(f"{summary['pairs']} image and mask pairs. Mask values: {summary['mask_values']}.")
+        _print_classes(summary["classes"], "percent", "%")
+        for warning in summary["warnings"]:
+            print(f"Note: {warning}")
+        print("Ready to train.")
+    return 0
+
+
+def _models(args: argparse.Namespace) -> int:
+    from segcraft.models.catalog import list_models
+
+    models = list_models()
+    if args.json:
+        print(json.dumps(models, indent=2))
         return 0
-
-    local_path = args.local
-    if local_path is None and Path("configs/local.yaml").exists():
-        local_path = Path("configs/local.yaml")
-
-    with resolve_config_path(args.config) as config_path:
-        config = load_config(config_path, preset_path=args.preset, local_path=local_path)
-        if args.print_config:
-            print(json.dumps(config, indent=2))
-
-        handlers: Dict[str, Callable[..., Dict[str, Any]]] = {
-            "train": train,
-            "evaluate": evaluate,
-            "predict": predict,
-        }
-
-        if args.mode == "validate":
-            print("SegCraft config is valid.")
-            return 0
-
-        summary = handlers[args.mode](config_path, preset_path=args.preset, local_path=local_path)
-        print(json.dumps(summary, indent=2))
-        return _report_outcome(args.mode, summary)
+    for index, entry in enumerate(models):
+        use = {True: "commercial use allowed", False: "research only", None: "check the license"}[entry["commercial"]]
+        print(f"{entry['name']}{' (default)' if index == 0 else ''}\n  {entry['about']}")
+        print(f"  Weights: {entry['license']}, {use}. Trained on {entry['trained_on']}.\n")
+    print("A model file from `segcraft train` and any semantic segmentation model id from Hugging Face work too.")
+    return 0
 
 
-def _report_outcome(mode: str, summary: Dict[str, Any]) -> int:
-    """Exit 0 only for completed work, so scripts and agents can trust the exit code."""
-    outcome = summary["eval" if mode == "evaluate" else mode]
-    if outcome["status"] == "completed":
-        return 0
-    details = outcome.get("message", "")
-    missing = ", ".join(outcome.get("missing_paths", []))
-    print(f"segcraft: {mode} did not run: {outcome['status']}. {details} {missing}".rstrip(), file=sys.stderr)
-    return 1
+def _config(args: argparse.Namespace) -> int:
+    import yaml
+
+    settings = _settings(args).to_dict()
+    print(json.dumps(settings, indent=2) if args.json else yaml.safe_dump(settings, sort_keys=False).rstrip())
+    return 0
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    from segcraft.runtime import collect, describe
+
+    report = collect()
+    print(json.dumps(report, indent=2) if args.json else describe(report))
+    return 0
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "predict": _predict,
+    "train": _train,
+    "evaluate": _evaluate,
+    "check": _check,
+    "models": _models,
+    "config": _config,
+    "doctor": _doctor,
+}
+
+
+def _using(args: argparse.Namespace) -> dict[str, Any]:
+    return {"model": args.model, "output": args.output, "device": args.device, "image_size": args.size}
+
+
+def _run(args: argparse.Namespace, function: Callable[..., dict[str, Any]], *positional: Any, **options: Any) -> dict[str, Any]:
+    line = ProgressLine(sys.stderr)
+    try:
+        summary = function(*positional, config=_settings(args), on_progress=line, **options)
+    finally:
+        line.close()
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return summary
+
+
+class ProgressLine:
+    """One line that updates in a terminal; one line per epoch or stage when the output goes to a file."""
+
+    def __init__(self, stream: Any) -> None:
+        self.stream = stream
+        self.live = stream.isatty()
+        self.stage = ""
+        self.width = 0
+        self.started = time.monotonic()
+
+    def __call__(self, event: dict[str, Any]) -> None:
+        stage = event["stage"]
+        if stage == "epoch":
+            score = f"  {event['miou']:.3f} mIoU" if event.get("miou") is not None else ""
+            best = "  (best so far)" if event["best"] and score else ""
+            self._replace(f"Epoch {event['done']}/{event['total']}  loss {event['loss']:.3f}{score}  {event['seconds']} s{best}")
+            self.stream.write("\n")
+            self.stage, self.width = "", 0
+            return
+        if stage != self.stage:
+            self.close()
+            self.stage, self.started = stage, time.monotonic()
+            if not self.live and stage not in {"training", "scoring"}:
+                self.stream.write(f"{stage.capitalize()}...\n")
+        if self.live:
+            self._replace(self._describe(event))
+
+    def _describe(self, event: dict[str, Any]) -> str:
+        text = event["stage"].capitalize()
+        if not event["done"]:
+            return f"{text}..."
+        text += f"  {event['done']}" + (f"/{event['total']}  {event['percent']:.0f}%" if event["total"] else "")
+        spent = time.monotonic() - self.started
+        if event["total"] and spent > 2:
+            left = spent / event["done"] * (event["total"] - event["done"])
+            text += f"  about {left:.0f} s left" if left < 90 else f"  about {left / 60:.0f} min left"
+        return text
+
+    def _replace(self, text: str) -> None:
+        self.stream.write(("\r" if self.live else "") + text.ljust(self.width))
+        self.stream.flush()
+        self.width = len(text)
+
+    def close(self) -> None:
+        if self.live and self.width:
+            self.stream.write("\n")
+        self.width = 0
+
+
+def _print_classes(rows: list[dict[str, Any]], key: str, unit: str) -> None:
+    wide = max((len(row["name"]) for row in rows), default=0)
+    for row in rows:
+        value = "not scored" if row[key] is None else f"{row[key]:.1f}{unit}" if unit == "%" else f"{row[key]:.3f}{unit}"
+        print(f"  {row['name'].ljust(wide)}  {value}")
+
+
+def _print_end(summary: dict[str, Any]) -> None:
+    for name, path in summary["files"].items():
+        print(f"{name}: {path}")
+    model = summary["model"]
+    if model.get("commercial") is False:
+        print(f"License: these weights are for research only ({model['license']}).")
+    elif model.get("commercial") is None:
+        print(f"License: check whether you may use these weights ({model.get('license') or 'not stated'}).")
+
+
+def _size(text: str) -> tuple[int, int]:
+    match = re.fullmatch(r"(\d+)[xX,](\d+)", text)
+    if not match:
+        raise argparse.ArgumentTypeError("write it as HEIGHTxWIDTH, for example 512x512")
+    return int(match[1]), int(match[2])
+
+
+def _classes(text: str) -> list[str]:
+    path = Path(text)
+    names = path.read_text(encoding="utf-8").splitlines() if path.is_file() else text.split(",")
+    return [name.strip() for name in names if name.strip()]
 
 
 if __name__ == "__main__":
