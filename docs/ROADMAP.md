@@ -36,4 +36,4 @@ Version 0.2 covers the full path: check the labels, train, score the model and u
 | Is it fast enough | frames per second on the same video, before and after a change |
 | Does it help anyone | issues and results from people who trained on their own images |
 
-If you try SegCraft on your own images, an issue with what worked and what did not is very useful.
+If you try SegCraft on your own images, an issue with what worked and what did not would help me decide what to improve first.

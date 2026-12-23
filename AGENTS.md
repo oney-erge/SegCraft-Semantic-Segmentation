@@ -60,7 +60,7 @@ Say which of these were skipped and why.
 - Keep unrelated changes and commits separate. Use the configured repository-owner identity.
 - Do not add assistant names, co-author trailers, session links or tool attribution.
 
-## Launchers
+## Install and run contract
 
 - `run.bat`, `run.ps1`, `run.command` and `run.sh` are the entry points for users and keep the actions `run`, `doctor`,
   `repair`, `docker`, `logs` and `stop`.

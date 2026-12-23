@@ -15,7 +15,7 @@
 
 SegCraft labels every pixel of an image or a video with its class (e.g. road, person, sky). You can use a trained model right away, or train one on your own images and classes. Then you have a single model file that you own, and it works on another computer without a connection.
 
-Using a segmentation model on your own images usually fails on small things: a mask that does not match its image, weights that are licensed for research only, or a trained model that is later run with a different image size. SegCraft checks the labels before training, shows the license of every model and keeps the classes and the image preparation inside the model file.
+Using a segmentation model on your own images usually fails on small things, e.g. a mask that does not match its image, weights that are for research only, or a trained model that is later run at another image size. Therefore, SegCraft checks the labels before training, shows the license of every model and keeps the image preparation inside the model file.
 
 ## Quick Start
 
@@ -71,7 +71,7 @@ Most semantic segmentation models from Hugging Face work as well, e.g. `--model 
 ## Limits
 
 - SegCraft labels classes and not separate objects. Two cars next to each other become one area. If you need boxes or one mask per object, Ultralytics YOLO and Detectron2 do that.
-- The trained models only know their own classes. For anything else, you need labeled images.
+- The trained models only know their own classes, so for anything else you need labeled images.
 - This is alpha software, and settings can still change between versions.
 
 The [guide](docs/GUIDE.md) has every command and setting, Docker and the Python functions. The [architecture](docs/ARCHITECTURE.md) explains how it works, and the [roadmap](docs/ROADMAP.md) shows what comes next. Changes are in the [changelog](CHANGELOG.md).

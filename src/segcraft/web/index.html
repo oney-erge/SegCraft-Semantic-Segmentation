@@ -245,7 +245,7 @@ function showResult(job) {
   $('all').href = `/api/jobs/${job.id}/results.zip`;
   $('classes').replaceChildren(...summary.classes.slice(0, 14).map(row => make('tr', {},
     make('td', {}, make('span', { className: 'swatch', style: `background:${row.color}` }), row.name.replaceAll('_', ' ')),
-    make('td', { textContent: `${row.percent.toFixed(1)}%` }))));
+    make("td", { textContent: row.percent < 0.05 ? "< 0.1%" : `${row.percent.toFixed(1)}%` }))));
   const hidden = summary.classes.length - 14;
   const count = summary.frames ? `${summary.frames} frames` : `${summary.images} ${summary.images === 1 ? 'picture' : 'pictures'}`;
   $('facts').textContent = `${hidden > 0 ? `${hidden} smaller classes are in the summary file. ` : ''}${count} in ${summary.seconds} s on ${summary.device.startsWith('cuda') ? 'the GPU' : 'the CPU'}.` +
