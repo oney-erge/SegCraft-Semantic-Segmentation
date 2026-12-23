@@ -75,6 +75,40 @@ dev = [
   "rich>=13,<16",
 ]
 
+# CUDA builds of PyTorch for the launchers. The PyPI wheel is CPU-only on Windows, so each group takes
+# torch from a PyTorch CUDA index instead. The versions live in uv.lock like every other dependency: a
+# combination an index does not have cannot be locked. The launcher picks the newest cuNNN group the
+# NVIDIA driver supports; to support another CUDA version, add its group, source and index here.
+[dependency-groups]
+cu126 = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
+cu130 = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
+
+[tool.uv]
+conflicts = [
+  [{ extra = "torch" }, { group = "cu126" }, { group = "cu130" }],
+  [{ extra = "web" }, { group = "cu126" }, { group = "cu130" }],
+]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu126", group = "cu126" },
+  { index = "pytorch-cu130", group = "cu130" },
+]
+torchvision = [
+  { index = "pytorch-cu126", group = "cu126" },
+  { index = "pytorch-cu130", group = "cu130" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
 [project.scripts]
 segcraft = "segcraft.cli.main:main"
 segcraft-web = "segcraft.webapp:main"
