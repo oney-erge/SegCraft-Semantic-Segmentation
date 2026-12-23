@@ -29,6 +29,8 @@ carry over; the table below shows the replacements.
 - The default model is EoMT (MIT license, 133 everyday classes). The SegFormer models that 0.1 used by default are
   licensed for research only; they are still available as `street-research` and `street-research-large`.
 - Videos are written as H.264, so they play in browsers, and keep the sound of the source.
+- The learning rate suits the kind of network when it is not given: 0.0001 for region models such as `everyday`, 0.001 for
+  models that score every pixel.
 - Prediction runs in batches and keeps pixels on the GPU, with reading and encoding in the background.
 - `pip install segcraft` installs everything needed to predict and train. The extras `torch`, `transformers`, `video` and
   `app` are gone; `web` and `smp` remain, and `export` and `mcp` are new.

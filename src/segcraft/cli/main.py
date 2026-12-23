@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--val-masks", type=Path, metavar="FOLDER", help="masks for --val-images")
     train.add_argument("--epochs", type=int, metavar="N", help="passes over the images (default: 30)")
     train.add_argument("--batch-size", type=int, metavar="N", help="images per step (default: 4)")
-    train.add_argument("--learning-rate", type=float, metavar="X", help="default: 0.0001")
+    train.add_argument("--learning-rate", type=float, metavar="X", help="default: what suits the kind of model")
     train.add_argument("--resume", type=Path, metavar="FILE", help="continue from a last.pt file")
 
     commands.add_parser("evaluate", parents=[labeled, using, common], help="score a model against labeled images")
@@ -127,8 +127,9 @@ def _predict(args: argparse.Namespace) -> int:
         **_using(args),
     )
     if not args.json:
-        count = summary.get("frames") or summary.get("images")
-        print(f"{count} {'frames' if 'frames' in summary else 'images'} in {summary['seconds']:.1f} s on {summary['device']}")
+        unit = "frames" if "frames" in summary else "images"
+        count = summary[unit]
+        print(f"{count} {unit if count != 1 else unit[:-1]} in {summary['seconds']:.1f} s on {summary['device']}")
         _print_classes(summary["classes"][:10], "percent", "%")
         _print_end(summary)
     return 0

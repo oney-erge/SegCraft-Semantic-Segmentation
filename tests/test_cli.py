@@ -23,7 +23,7 @@ def test_predict_works_with_only_a_file_and_a_model(tiny_model, tmp_path, monkey
     tiny_model().save(tmp_path / "model.pt")
     Image.fromarray(draw_scene(1)[0]).save(tmp_path / "photo.png")
     assert main(["predict", "photo.png", "--model", "model.pt", "--device", "cpu"]) == 0
-    assert "1 images in" in capsys.readouterr().out
+    assert "1 image in" in capsys.readouterr().out
     assert (tmp_path / "outputs" / "photo" / "masks" / "photo.png").is_file()
 
 

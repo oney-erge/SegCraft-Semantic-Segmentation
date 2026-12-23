@@ -21,6 +21,8 @@ from segcraft.models.names import label_name
 class PixelNetwork(nn.Module):
     """A network that scores every class at every pixel."""
 
+    learning_rate = 0.001  # used unless the settings say otherwise; how it was measured is in docs/ARCHITECTURE.md
+
     def __init__(self, inner: nn.Module) -> None:
         super().__init__()
         self.inner = inner
@@ -39,6 +41,8 @@ class PixelNetwork(nn.Module):
 
 class RegionNetwork(nn.Module):
     """A network that proposes regions and names each one (EoMT, Mask2Former, MaskFormer)."""
+
+    learning_rate = 0.0001  # what these networks were published with
 
     def __init__(self, inner: nn.Module) -> None:
         super().__init__()

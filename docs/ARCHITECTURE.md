@@ -62,6 +62,21 @@ Some networks score every class at every pixel (SegFormer, UPerNet, DeepLabV3, U
 each one (EoMT, Mask2Former, MaskFormer). `networks.py` wraps both so that they take normalized images and return scores
 per class, and each keeps the training loss it was designed for. Nothing else in SegCraft knows which family it is using.
 
+Each family also has its own learning rate, because one rate does not fit both. It was measured with 48 training images
+of cell nuclei and 10 other images for the score (IoU of the nuclei at 256x256, one run each, so differences of a few
+hundredths mean nothing):
+
+| Network | Epochs | 0.0001 | 0.0003 | 0.001 |
+|---|---|---|---|---|
+| LR-ASPP MobileNetV3 (`objects-fast`) | 6 | 0.13 | 0.40 | 0.59 |
+| the same | 30 | 0.62 | | 0.76 |
+| SegFormer B0 (`street-research`) | 6 | 0.62 | 0.79 | 0.78 |
+| U-Net ResNet-34 | 6 | 0.77 | 0.73 | 0.76 |
+| DeepLabV3 ResNet-50 (`objects`) | 3 | 0.56 | 0.68 | 0.69 |
+| UPerNet ConvNeXt-T (`scenes`) | 3 | 0.70 | 0.78 | 0.74 |
+
+EoMT, a region network, is different: at 0.001 its loss doubled in the first epoch and it gave every pixel the same class.
+
 The third family has no classes of its own. `any-class` gets them as text: Grounding DINO finds boxes for each name, and
 SAM 2.1 turns the boxes into masks. It has the same input and output, so it can draft masks, be scored and be compared
 like any other model, and there is no separate drafting command. CLIPSeg, a single network that is several times faster,
