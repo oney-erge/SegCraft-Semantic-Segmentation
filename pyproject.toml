@@ -54,6 +54,14 @@ web = [
 smp = [
   "segmentation-models-pytorch>=0.3.3,<0.7",
 ]
+export = [
+  "onnx>=1.17,<2",
+  "onnxruntime>=1.20,<2",
+  "onnxscript>=0.5,<1",
+]
+mcp = [
+  "mcp>=2,<3",
+]
 dev = [
   "pytest>=9.0.3,<10",
   "httpx2>=2,<3",

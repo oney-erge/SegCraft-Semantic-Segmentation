@@ -36,6 +36,14 @@ scenes:
   commercial: true
   trained_on: ADE20K, whose images are offered for non-commercial research
 
+any-class:
+  about: The classes you name, without training. Slow and not exact; good for first masks that you correct and train on
+  weights: IDEA-Research/grounding-dino-tiny
+  license: Apache-2.0
+  commercial: true
+  trained_on: Objects365, GoldG and Cap4M; masks by SAM 2.1, trained on SA-1B and SA-V
+  asks_for_classes: true
+
 street-research:
   about: 19 street classes, with separate poles, signs and riders
   weights: nvidia/segformer-b0-finetuned-cityscapes-1024-1024

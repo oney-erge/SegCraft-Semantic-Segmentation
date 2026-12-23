@@ -1,18 +1,19 @@
 # Architecture
 
-One operation, one implementation. The command line, the Python API, the web app and any future interface call the
-same functions in `segcraft/api.py`, so they give the same results and the same errors.
+One operation, one implementation. The command line, the Python API, the web app and the MCP server call the same
+functions in `segcraft/api.py`, so they give the same results and the same errors.
 
 ```text
-cli/main.py   webapp.py + jobs.py        interfaces: read arguments, show progress, print or serve results
-        \        /
-         api.py                          predict, train, evaluate, check_data
-        /   |   \
-prediction training scoring              what is done with the masks
-        \   |   /
-        engine.py                        images in, masks out: the only prediction loop
-            |
-  models/ (model, networks, catalog)     the network and everything needed to use it correctly
+cli/main.py   webapp.py   mcp_server.py       interfaces: read arguments, show progress, print or serve results
+      |            \     jobs.py   /          work that can be watched, stopped and found again
+      |             \      |      /
+                 api.py                       predict, train, evaluate, compare, export, check_data
+        /       |       |        \
+prediction  training  scoring  comparison     what is done with the masks
+        \       |       |        /
+              engine.py                       images in, masks out: the only prediction loop
+                  |
+  models/ (model, networks, prompted, catalog)    the network and everything needed to use it correctly
 ```
 
 ## Who owns what
@@ -26,9 +27,12 @@ Fix a problem in the file that owns it. If a change needs the same rule in two p
 | Which mask belongs to which image, and what counts as a labeling mistake | `data/dataset.py` |
 | Which trained models are offered, and under which license | `models/catalog.yaml` |
 | How a library's network is built and called | `models/networks.py` |
+| How things are found by their name, without training | `models/prompted.py` |
+| When two class names mean the same, and which class is the background | `models/names.py` |
 | What a saved model contains, and which size an image is resized to | `models/model.py` |
 | How pixels become masks, batch size, memory | `engine.py` |
-| What a score means | `scoring.py` |
+| What a score means, and how other class names are matched | `scoring.py` |
+| What an ONNX file takes and returns, and whether it is right | `onnx_file.py` |
 | Reading, writing and downloading video | `video.py` |
 | Colors, borders and the class panel | `render.py` |
 | Whether a job runs, was stopped, or finished | `jobs.py` |
@@ -52,11 +56,18 @@ the same engine that `predict` uses, and `tests/test_training.py` fails if the t
 
 The file is read with PyTorch's `weights_only=True`, so opening someone else's model cannot run code from it.
 
-## Two families of networks
+## Three families of networks
 
 Some networks score every class at every pixel (SegFormer, UPerNet, DeepLabV3, U-Net). Others propose regions and name
 each one (EoMT, Mask2Former, MaskFormer). `networks.py` wraps both so that they take normalized images and return scores
 per class, and each keeps the training loss it was designed for. Nothing else in SegCraft knows which family it is using.
+
+The third family has no classes of its own. `any-class` gets them as text: Grounding DINO finds boxes for each name, and
+SAM 2.1 turns the boxes into masks. It has the same input and output, so it can draft masks, be scored and be compared
+like any other model, and there is no separate drafting command. CLIPSeg, a single network that is several times faster,
+was measured as the alternative and drew less exact masks ([numbers](GUIDE.md#draft-masks-from-class-names)).
+Autodistill was not used as a base: its last release is from November 2024, and these two networks come with
+`transformers`, which SegCraft needs anyway.
 
 Networks with a fixed input size, such as EoMT, get the image scaled to fit and padded. `networks.takes_any_size` finds
 this out by trying, so there is no list of such models.
@@ -74,7 +85,7 @@ both videos in one pass, and copies the sound of the source.
 SegCraft has no compiled code of its own. Version 0.1 spent most of its time between the steps: copying every frame to
 the CPU and back, one at a time. Compiled code would not have fixed that.
 
-## Jobs in the web app
+## Jobs in the web app and the MCP server
 
 `jobs.py` follows these rules, and `tests/test_jobs.py` checks each one:
 
@@ -86,7 +97,8 @@ the CPU and back, one at a time. Compiled code would not have fixed that.
 - Result files are offered only after the job has completed, and only while their size and time are unchanged.
 - Progress is kept in memory only. It changes many times per second and is worthless after a restart.
 
-The rules hold inside one server process. Do not run several workers on the same output folder.
+The rules hold inside one server process. Do not run several workers on the same output folder. The web app keeps its jobs
+in `outputs/web` and the MCP server in `outputs/agent`, so they can run side by side.
 
 ## Training
 

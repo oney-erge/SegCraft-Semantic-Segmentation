@@ -21,6 +21,7 @@ def predict(
     source: str | Path,
     *,
     model: str | Path | None = None,
+    classes: Sequence[str] | None = None,
     output: str | Path | None = None,
     device: str | None = None,
     image_size: tuple[int, int] | None = None,
@@ -31,7 +32,10 @@ def predict(
     on_progress: ProgressCallback | None = None,
     should_stop: StopCallback | None = None,
 ) -> dict[str, Any]:
-    """Label every pixel of an image, a folder of images, a video file, or a video link."""
+    """Label every pixel of an image, a folder of images, a video file, or a video link.
+
+    `classes` is only for a model that looks for what you name, such as `any-class`. Other models know their own.
+    """
     from segcraft import prediction, video
 
     settings = load_config(config).with_values(
@@ -55,7 +59,7 @@ def predict(
             raise InputError(f"Not found: {path}", hint="Give an image, a folder of images, a video, or a link.")
     folder = Path(output) if output else Path(settings.runtime.output) / path.stem
     progress("loading model")
-    loaded = _load(settings)
+    loaded = _load(settings, classes or ())
     run = prediction.predict_video if prediction.is_video(path) else prediction.predict_images
     return prediction.finish(folder, run(loaded, path, folder, settings, progress, should_stop))
 
@@ -148,6 +152,7 @@ def evaluate(
     masks: str | Path | None = None,
     *,
     model: str | Path | None = None,
+    classes: Sequence[str] | None = None,
     output: str | Path | None = None,
     image_size: tuple[int, int] | None = None,
     device: str | None = None,
@@ -155,13 +160,17 @@ def evaluate(
     on_progress: ProgressCallback | None = None,
     should_stop: StopCallback | None = None,
 ) -> dict[str, Any]:
-    """Score a trained model against labeled images."""
+    """Score a trained model against labeled images.
+
+    `classes` names the ids in the masks when they are not the classes of the model, which are then matched by name.
+    """
     from segcraft.scoring import score
 
     settings = load_config(config).with_values(
         {
             "data.images": _text(images),
             "data.masks": _text(masks),
+            "data.classes": list(classes) if classes else None,
             "model.name": _text(model),
             "model.image_size": image_size,
             "runtime.device": device,
@@ -169,9 +178,9 @@ def evaluate(
     )
     progress = Progress(on_progress)
     progress("loading model")
-    loaded = _load(settings)
-    loaded.require_trained()
-    dataset = _dataset(settings, settings.data.images, settings.data.masks, loaded.info.classes, progress)
+    loaded = _load_known(settings, settings.data.classes)
+    names = settings.data.classes or loaded.info.classes
+    dataset = _dataset(settings, settings.data.images, settings.data.masks, names, progress)
     scores = score(
         loaded,
         dataset,
@@ -191,6 +200,89 @@ def evaluate(
     }
     write_json(folder / "summary.json", summary)
     return summary
+
+
+def compare(
+    models: Sequence[str | Path],
+    images: str | Path | None = None,
+    masks: str | Path | None = None,
+    *,
+    classes: Sequence[str] | None = None,
+    output: str | Path | None = None,
+    device: str | None = None,
+    config: Settings = None,
+    on_progress: ProgressCallback | None = None,
+    should_stop: StopCallback | None = None,
+) -> dict[str, Any]:
+    """Score several models on the same labeled images. Each one works at its own image size.
+
+    `classes` names the ids in the masks. Without it, the first model says what they mean.
+    """
+    from segcraft.comparison import compare_models
+
+    names = list(dict.fromkeys(str(model) for model in models))
+    if not names:
+        raise InputError("Name at least one model to score.", hint="Use `segcraft models` or a file from `segcraft train`.")
+    settings = load_config(config).with_values(
+        {
+            "data.images": _text(images),
+            "data.masks": _text(masks),
+            "data.classes": list(classes) if classes else None,
+            "runtime.device": device,
+        }
+    )
+    progress = Progress(on_progress)
+    wanted = settings.data.classes
+
+    def load(name: str) -> Any:
+        return _load_known(settings.with_values({"model.name": name}), wanted)
+
+    labeled = wanted or load(names[0]).info.classes
+    dataset = _dataset(settings, settings.data.images, settings.data.masks, labeled, progress)
+    folder = Path(output) if output else Path(settings.runtime.output) / "compare"
+    rows = compare_models(
+        names,
+        load,
+        dataset,
+        folder / "sheet.jpg",
+        device=settings.runtime.device,
+        batch_size=settings.runtime.batch_size,
+        threads=settings.runtime.workers,
+        progress=progress,
+        should_stop=should_stop,
+    )
+    summary = {
+        "status": "completed",
+        "images": len(dataset.pairs),
+        "classes": dataset.classes,
+        "models": rows,
+        "files": {"sheet": str(folder / "sheet.jpg"), "summary": str(folder / "summary.json")},
+    }
+    write_json(folder / "summary.json", summary)
+    return summary
+
+
+def export(
+    model: str | Path | None = None,
+    *,
+    output: str | Path | None = None,
+    image_size: tuple[int, int] | None = None,
+    config: Settings = None,
+    on_progress: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    """Write a trained model as an ONNX file, next to a model file or under its name in the output folder."""
+    from segcraft.onnx_file import export_onnx
+
+    settings = load_config(config).with_values({"model.name": _text(model), "model.image_size": image_size})
+    progress = Progress(on_progress)
+    progress("loading model")
+    loaded = _load(settings)
+    source = Path(settings.model.name)
+    beside = source.with_suffix(".onnx") if source.is_file() else Path(settings.runtime.output) / f"{source.name}.onnx"
+    path = Path(output) if output else beside
+    progress("exporting")
+    details = export_onnx(loaded, path)
+    return {"status": "completed", "model": loaded.info.summary(), **details, "files": {"onnx": str(path)}}
 
 
 def check_data(
@@ -214,6 +306,15 @@ def _load(settings: Config, classes: Sequence[str] = ()) -> Any:
     return load_model(
         chosen.name, classes=classes, encoder=chosen.encoder, pretrained=chosen.pretrained, image_size=chosen.image_size
     )
+
+
+def _load_known(settings: Config, classes: Sequence[str]) -> Any:
+    """Load a model to score it. `classes` only go to a model that has none of its own."""
+    from segcraft.models import takes_class_names
+
+    model = _load(settings, classes if classes and takes_class_names(settings.model.name) else ())
+    model.require_trained()
+    return model
 
 
 def _dataset(settings: Config, images: str | None, masks: str | None, classes: Sequence[str], progress: Progress) -> Any:

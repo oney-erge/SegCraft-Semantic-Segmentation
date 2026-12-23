@@ -6,7 +6,7 @@ softmax turns the scores into probabilities. `loss` takes the same images and a 
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import torch
 import torch.nn.functional as F
@@ -14,6 +14,8 @@ from torch import nn
 
 from segcraft.data.dataset import IGNORE
 from segcraft.errors import MissingPackage, ModelError
+from segcraft.models import prompted
+from segcraft.models.names import label_name
 
 
 class PixelNetwork(nn.Module):
@@ -68,6 +70,8 @@ def _dice_loss(scores: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
 
 def build(spec: Mapping[str, Any], classes: list[str]) -> nn.Module:
     """Create the network with untrained weights and one output per class."""
+    if spec["library"] == "prompted":
+        raise prompted.not_trainable()
     if spec["library"] == "torchvision":
         from torchvision.models import get_model
 
@@ -95,7 +99,9 @@ def describe(name: str, encoder: str | None) -> dict[str, Any]:
         from transformers import AutoConfig
 
         try:
-            return {"library": "transformers", "config": AutoConfig.from_pretrained(name).to_diff_dict()}
+            config = AutoConfig.from_pretrained(name)
+            library = "prompted" if config.model_type in prompted.DETECTORS else "transformers"
+            return {"library": library, "config": config.to_diff_dict()}
         except (OSError, ValueError) as exc:
             raise ModelError(
                 f"Could not load '{name}' from Hugging Face.",
@@ -111,8 +117,10 @@ def describe(name: str, encoder: str | None) -> dict[str, Any]:
     )
 
 
-def pretrained(name: str, spec: Mapping[str, Any]) -> tuple[nn.Module, list[str]]:
+def pretrained(name: str, spec: Mapping[str, Any], classes: Sequence[str] = ()) -> tuple[nn.Module, list[str]]:
     """Return the published network and its class names. No names means that only its encoder is trained."""
+    if spec["library"] == "prompted":
+        return prompted.load(name, classes), list(classes)
     if spec["library"] == "torchvision":
         from torchvision.models import get_model, get_model_weights
 
@@ -132,12 +140,6 @@ def pretrained(name: str, spec: Mapping[str, Any]) -> tuple[nn.Module, list[str]
     inner = _transformers_class(config).from_pretrained(name, dtype=torch.float32)
     labels = [label_name(config.id2label[index]) for index in range(config.num_labels)]
     return _wrap(inner), [] if all(label.startswith("label_") for label in labels) else labels
-
-
-def label_name(label: Any) -> str:
-    """Use the first of several synonyms and one spelling for every library: 'traffic light' becomes traffic_light."""
-    first = str(label).split(",")[0].strip().lower().strip("_")
-    return first.removesuffix("-merged").removesuffix("-other").replace(" ", "_").replace("-", "_")
 
 
 def copy_matching(target: nn.Module, source: Mapping[str, torch.Tensor]) -> list[str]:

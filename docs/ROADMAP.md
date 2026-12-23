@@ -12,14 +12,15 @@ Three things decide what gets added:
 
 ## Where It Is Now
 
-Version 0.2 covers the full path: check the labels, train, score the model and use it on images and video. The model file holds everything that is needed to use it.
+Version 0.2 covers the full path. You can draft the first masks from class names, check the labels, train, compare the models and use the best one on images and video. The model file holds everything that is needed to use it, and it can be exported to ONNX. AI assistants can do the same steps through MCP.
 
 ## Next, in This Order
 
-1. **Draft masks from class names.** Labeling is the slowest part of a segmentation project. You would type the names of your classes, a large model would draw the first masks, and you would correct them before training a small model.
-2. **Use from AI assistants (MCP).** An assistant could check a dataset, start a training and look at the result through the same functions that the command line uses.
-3. **Compare two models** on the same images, with the scores per class and the images where they differ the most.
-4. **Export to ONNX**, so that a trained model can run without PyTorch.
+1. **Correct masks in the browser.** The drafts from class names still need another program to fix them. A brush and an eraser in the browser app would close this gap.
+2. **Steadier video.** Each frame is labeled by itself, so a large surface can switch between two similar classes, e.g. road and pavement. The frames before it should be used too.
+3. **Speed results.** `scripts/benchmark.py` measures the frames per second on a fixed video. The guide should show the results on common GPUs for each version.
+4. **Label the images that help the most.** After a first training, the model can show the images where it is least sure. These are the ones worth labeling next.
+5. **Examples from real projects**, with the number of images, the training time and the score.
 
 ## Not Planned
 

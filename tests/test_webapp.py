@@ -117,6 +117,15 @@ def test_uploaded_names_cannot_leave_the_job_folder(client, own_model, tmp_path)
     assert job["inputs"] == ["evil.png"] and not list(tmp_path.parent.glob("evil.png"))
 
 
+def test_class_names_reach_a_model_that_looks_for_them(client, monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr("segcraft.api.predict", lambda source, **options: seen.update(options) or {"files": {}})
+    data = {"model": "any-class", "classes": "background, crack ,, pothole"}
+    started = client.post("/api/jobs", files=[("uploads", ("a.png", b"x"))], data=data).json()
+    wait(client, started["id"])
+    assert seen["model"] == "any-class" and seen["classes"] == ["background", "crack", "pothole"]
+
+
 def test_the_page_and_its_facts_load(client):
     page = client.get("/")
     assert page.status_code == 200 and "Choose pictures or a video" in page.text

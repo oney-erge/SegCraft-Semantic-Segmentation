@@ -91,6 +91,7 @@ def create_app(outputs: Path = OUTPUTS) -> Any:
         uploads: list[UploadFile] = File(default=[]),
         link: str = Form(default=""),
         model: str = Form(default=""),
+        classes: str = Form(default=""),
         max_seconds: float | None = Form(default=None),
         every: int | None = Form(default=None),
     ) -> dict[str, str]:
@@ -119,6 +120,7 @@ def create_app(outputs: Path = OUTPUTS) -> Any:
             return api.predict(
                 address or (folder / names[0] if len(names) == 1 else folder),
                 model=model or None,
+                classes=[name.strip() for name in classes.split(",") if name.strip()],
                 output=output,
                 max_seconds=max_seconds,
                 every=every,
@@ -127,7 +129,7 @@ def create_app(outputs: Path = OUTPUTS) -> Any:
                 should_stop=should_stop,
             )
 
-        threading.Thread(target=jobs.run, args=(job_id, work), daemon=True).start()
+        jobs.start(job_id, work)
         return {"id": job_id}
 
     @app.get("/api/jobs/{job_id}")
