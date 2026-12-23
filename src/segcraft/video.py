@@ -10,6 +10,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from segcraft.data import list_image_files
 from segcraft.runtime import INSTALL_HINTS
@@ -23,6 +24,19 @@ class DownloadCancelled(RuntimeError):
     """Raised when a cancellable download is stopped by the caller."""
 
 
+def validate_video_url(url: str) -> str:
+    """Return a stripped http(s) URL, or raise ValueError with a message for the user."""
+    url = url.strip()
+    try:
+        parts = urlsplit(url)
+        valid = parts.scheme.lower() in {"http", "https"} and bool(parts.hostname)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("Enter a full video URL that starts with https:// or http://.")
+    return url
+
+
 def download_youtube(
     url: str,
     output_path: str | Path,
@@ -33,6 +47,7 @@ def download_youtube(
     should_stop: Callable[[], bool] | None = None,
 ) -> Path:
     """Download a YouTube video with yt-dlp and return the output path."""
+    url = validate_video_url(url)
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -59,6 +74,7 @@ def download_youtube(
         format_selector,
         "-o",
         str(output_path),
+        "--",  # everything after this is a URL, never an option
         url,
     ]
     _run_download(command, should_stop=should_stop)

@@ -30,6 +30,7 @@ function Enter-InstallLock {
       Start-Sleep -Milliseconds 250
       continue
     }
+    # The lock file is open from here on, so any failure must release it instead of waiting on itself.
     try {
       $stream.SetLength(0)
       $bytes = [Text.Encoding]::UTF8.GetBytes("pid=$PID`nstarted=$([DateTimeOffset]::Now.ToString('o'))`n")
@@ -103,16 +104,55 @@ function Invoke-InstallNative {
   return [pscustomobject]@{ ExitCode = $exitCode; Output = $lines }
 }
 
+# Refuse to traverse links during cleanup. Check every component rather than resolving
+# only the final path, since a junction above it can redirect an apparently local path.
+function Assert-InstallDirectoryHasNoLinks {
+  param([string]$Path)
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+  if (-not $item.PSIsContainer) { throw "Expected a directory: $Path" }
+  while ($null -ne $item) {
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+      throw "Refusing cleanup through a link or junction: $($item.FullName)"
+    }
+    $item = $item.Parent
+  }
+}
+
 # An interrupted first setup can leave a .venv folder without a Python inside it, and uv refuses to
 # reuse or replace such a folder ("not a valid Python environment"), so every retry fails the same way.
 # Only a folder with no Python executable is removed; a working environment is never touched.
 function Remove-IncompleteVenv {
   param([string]$RepositoryRoot)
-  $venv = Join-Path $RepositoryRoot ".venv"
+  if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) { throw "Repository root is required for environment repair." }
+  $root = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
+  $driveRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($RepositoryRoot)).TrimEnd([IO.Path]::DirectorySeparatorChar)
+  if ($root -eq $driveRoot) { throw "Refusing environment cleanup at a filesystem root: $RepositoryRoot" }
+  $venv = Join-Path $root ".venv"
   if (-not (Test-Path -LiteralPath $venv)) { return }
   if (Test-Path -LiteralPath (Join-Path $venv "Scripts\python.exe")) { return }
+  Assert-InstallDirectoryHasNoLinks $root
+  Assert-InstallDirectoryHasNoLinks $venv
+  $resolvedRoot = (Resolve-Path -LiteralPath $root -ErrorAction Stop).ProviderPath.TrimEnd([IO.Path]::DirectorySeparatorChar)
+  $resolvedVenv = (Resolve-Path -LiteralPath $venv -ErrorAction Stop).ProviderPath
+  $expectedVenv = Join-Path $resolvedRoot ".venv"
+  if (-not [string]::Equals($resolvedVenv, $expectedVenv, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Refusing environment cleanup outside the repository: $resolvedVenv"
+  }
+  # Inspect one directory at a time so enumeration does not follow a nested junction.
+  $pending = New-Object 'System.Collections.Generic.Stack[string]'
+  $pending.Push($resolvedVenv)
+  while ($pending.Count -gt 0) {
+    $directory = $pending.Pop()
+    foreach ($child in @(Get-ChildItem -LiteralPath $directory -Force -ErrorAction Stop)) {
+      if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Refusing environment cleanup containing a link or junction: $($child.FullName)"
+      }
+      if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+    }
+  }
+  Assert-InstallDirectoryHasNoLinks $resolvedVenv
   Add-InstallLog "removing incomplete .venv left by an interrupted setup"
-  Remove-Item -LiteralPath $venv -Recurse -Force
+  Remove-Item -LiteralPath $resolvedVenv -Recurse -Force
 }
 
 function Invoke-NativeQuiet {
@@ -128,6 +168,40 @@ function Invoke-NativeQuiet {
   } finally {
     $ErrorActionPreference = $previous
   }
+}
+
+# The CUDA version the NVIDIA driver supports, such as "13.2", or $null without a usable NVIDIA GPU.
+# Drivers print it as "CUDA Version: 13.2" and newer ones (seen on 621.01) as "CUDA UMD Version: 13.5".
+function ConvertFrom-NvidiaSmi {
+  param([string]$Text)
+  if ($Text -match 'CUDA (?:UMD )?Version\s*:\s*([0-9]+\.[0-9]+)') { return $Matches[1] }
+  return $null
+}
+function Get-DriverCudaVersion {
+  if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { return $null }
+  return ConvertFrom-NvidiaSmi ((Invoke-NativeQuiet "nvidia-smi") -join "`n")
+}
+
+# Names the PyTorch build to install. A project that uses PyTorch declares one uv dependency group per CUDA
+# build in pyproject.toml ([dependency-groups] cu126, cu130, ...), each taking torch from that PyTorch index,
+# so the versions are locked in uv.lock. This returns the newest of those groups the driver supports, for
+# "uv sync --group <name>", or $null (use the default build) with no NVIDIA GPU or an older driver.
+# No CUDA or PyTorch version belongs in a launcher: to support another one, add its group to pyproject.toml.
+function Get-CudaGroup {
+  param([string]$RepositoryRoot, [string]$DriverVersion = (Get-DriverCudaVersion))
+  if (-not $DriverVersion) { return $null }
+  $driver = [version]$DriverVersion
+  $best = $null
+  $bestVersion = $null
+  $project = [IO.File]::ReadAllText((Join-Path $RepositoryRoot "pyproject.toml"))
+  foreach ($match in [regex]::Matches($project, '(?m)^cu([0-9]+)([0-9])\s*=')) {
+    $candidate = [version]("{0}.{1}" -f $match.Groups[1].Value, $match.Groups[2].Value)
+    if ($candidate -le $driver -and ($null -eq $bestVersion -or $candidate -gt $bestVersion)) {
+      $best = "cu" + $match.Groups[1].Value + $match.Groups[2].Value
+      $bestVersion = $candidate
+    }
+  }
+  return $best
 }
 
 function Save-InstallDownload {

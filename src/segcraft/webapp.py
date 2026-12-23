@@ -16,13 +16,14 @@ import uuid
 import webbrowser
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from segcraft import __version__
 from segcraft.config.loader import list_available_presets, load_and_validate_config
 from segcraft.cli.main import resolve_config_path
 from segcraft.prediction import PredictionCancelled, run_prediction
 from segcraft.runtime import INSTALL_HINTS, collect_runtime_diagnostics
-from segcraft.video import DownloadCancelled, download_youtube, verify_video
+from segcraft.video import DownloadCancelled, download_youtube, validate_video_url, verify_video
 
 
 JOBS: dict[str, dict[str, Any]] = {}
@@ -35,8 +36,8 @@ DOWNLOADABLE_FILES = ("comparison.mp4", "overlay.mp4", "original.mp4", "summary.
 
 def create_app():
     try:
-        from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
-        from fastapi.responses import FileResponse, HTMLResponse
+        from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
+        from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
     except ModuleNotFoundError as exc:
         raise ModuleNotFoundError(
             f"The web app requires optional dependencies. {INSTALL_HINTS['app']}"
@@ -44,6 +45,18 @@ def create_app():
 
     _recover_jobs()
     app = FastAPI(title="SegCraft")
+    local_only = _is_loopback(os.getenv("SEGCRAFT_HOST", "127.0.0.1"))
+
+    @app.middleware("http")
+    async def only_this_site(request: Request, call_next):
+        """The app has no sign-in, so another website open in the same browser must not be able to drive it."""
+        host = request.headers.get("host", "")
+        origin = request.headers.get("origin")
+        if local_only and not _is_loopback(urlsplit(f"//{host}").hostname or ""):
+            return JSONResponse({"detail": "Open SegCraft at http://127.0.0.1 or http://localhost."}, status_code=403)
+        if origin is not None and urlsplit(origin).netloc != host:
+            return JSONResponse({"detail": "Requests from other websites are not accepted."}, status_code=403)
+        return await call_next(request)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -75,6 +88,11 @@ def create_app():
     ) -> dict[str, str]:
         if video_file is None and not youtube_url.strip():
             raise HTTPException(status_code=400, detail="Upload a video or provide a YouTube URL.")
+        if youtube_url.strip():
+            try:
+                youtube_url = validate_video_url(youtube_url)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         job_id = uuid.uuid4().hex[:12]
         job_dir = DEFAULT_WORK_DIR / "jobs" / job_id
@@ -146,6 +164,10 @@ def create_app():
         return FileResponse(path, filename=filename)
 
     return app
+
+
+def _is_loopback(host: str) -> bool:
+    return host.lower() in {"127.0.0.1", "localhost", "::1"}
 
 
 def _run_job(params: dict[str, Any]) -> None:
@@ -687,6 +709,7 @@ def main(argv: list[str] | None = None) -> None:
         ) from exc
 
     host = args.host or os.getenv("SEGCRAFT_HOST", "127.0.0.1")
+    os.environ["SEGCRAFT_HOST"] = host  # create_app runs in the server and needs the address actually used
     explicit_port = args.port is not None or "SEGCRAFT_PORT" in os.environ
     port = args.port if args.port is not None else int(os.getenv("SEGCRAFT_PORT", "8000"))
     port = choose_port(host, port, explicit=explicit_port)

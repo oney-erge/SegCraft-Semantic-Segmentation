@@ -17,9 +17,12 @@ install_uv() {
   sh "$file"; rm -f "$file"; find_uv
 }
 health_check() {
-  if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 2 "$url/health" >/dev/null
-  elif command -v wget >/dev/null 2>&1; then wget -qO- --timeout=2 "$url/health" >/dev/null
+  # Other local tools also answer /health on port 8000; only SegCraft says service = segcraft.
+  local reply
+  if command -v curl >/dev/null 2>&1; then reply=$(curl -fsS --max-time 2 "$url/health") || return 1
+  elif command -v wget >/dev/null 2>&1; then reply=$(wget -qO- --timeout=2 "$url/health") || return 1
   else return 1; fi
+  case "$reply" in *'"service":"segcraft"'*) return 0 ;; *) return 1 ;; esac
 }
 wait_ready() { for _ in $(seq 1 120); do health_check 2>/dev/null && return; sleep 0.5; done; return 1; }
 open_url() { [ "$no_browser" -eq 1 ] && return; command -v open >/dev/null 2>&1 && open "$url" || command -v xdg-open >/dev/null 2>&1 && xdg-open "$url" || true; }
@@ -45,10 +48,18 @@ esac
 
 uv=$(find_uv || true)
 if [ "$action" = doctor ]; then [ -n "$uv" ] || { echo "uv is missing. Run ./run.sh once." >&2; exit 1; }; exec "$uv" run --frozen --no-sync segcraft doctor; fi
+# uv.lock holds the default build of PyTorch and one build per CUDA group in pyproject.toml.
+cuda_group=""
+[ "${SEGCRAFT_CPU_ONLY:-}" = 1 ] || cuda_group=$(install_cuda_group "$PWD")
 install_lock
-install_require_space "$PWD" 3
+install_require_space "$PWD" "$([ -n "$cuda_group" ] && echo 6 || echo 3)"
 [ -n "$uv" ] || uv=$(install_uv)
-sync_args=(sync --frozen --extra web)
+if [ -n "$cuda_group" ]; then
+  echo "NVIDIA GPU found: using the $cuda_group build of PyTorch (a large download the first time)."
+  sync_args=(sync --frozen --extra app --extra video --extra transformers --group "$cuda_group")
+else
+  sync_args=(sync --frozen --extra web)
+fi
 [ "$action" = repair ] && sync_args+=(--reinstall)
 install_retry "dependency synchronization" "$uv" "${sync_args[@]}"
 install_complete

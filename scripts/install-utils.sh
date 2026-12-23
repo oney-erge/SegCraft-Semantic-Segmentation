@@ -117,6 +117,27 @@ install_retry() {
   return 1
 }
 
+# The CUDA version the NVIDIA driver supports, such as 13.2, or nothing without a usable NVIDIA GPU.
+# Drivers print it as "CUDA Version: 13.2" and newer ones (seen on 621.01) as "CUDA UMD Version: 13.5".
+install_driver_cuda() {
+  command -v nvidia-smi >/dev/null 2>&1 || return 0
+  { nvidia-smi 2>/dev/null || true; } | sed -n -E 's/.*CUDA (UMD )?Version *: *([0-9][0-9]*\.[0-9]+).*/\2/p' | head -n 1
+}
+
+# Names the PyTorch build to install. A project that uses PyTorch declares one uv dependency group per CUDA
+# build in pyproject.toml ([dependency-groups] cu126, cu130, ...), each taking torch from that PyTorch index,
+# so the versions are locked in uv.lock. This prints the newest of those groups the driver supports, for
+# "uv sync --group <name>", or nothing (use the default build) with no NVIDIA GPU or an older driver.
+# No CUDA or PyTorch version belongs in a launcher: to support another one, add its group to pyproject.toml.
+install_cuda_group() {
+  local root=$1 driver="${2-$(install_driver_cuda)}"
+  [ -n "$driver" ] || return 0
+  sed -n 's/^cu\([0-9][0-9]*\)\([0-9]\)[[:space:]]*=.*/\1 \2/p' "$root/pyproject.toml" |
+    awk -v driver="$driver" 'BEGIN { split(driver, d, "."); limit = d[1] * 1000 + d[2]; best = -1 }
+      { v = $1 * 1000 + $2; if (v <= limit && v > best) { best = v; name = "cu" $1 $2 } }
+      END { if (best >= 0) print name }'
+}
+
 install_require_space() {
   local path=$1 required_gb=$2 available_kb required_kb
   available_kb=$(df -Pk "$path" | awk 'NR==2 {print $4}')

@@ -41,9 +41,9 @@ From a checkout, the launchers set up the environment and open the app:
 ./run.sh       # Linux; macOS: ./run.command
 ```
 
-On Windows, use `.\run.bat`. When it finds an NVIDIA GPU it installs the matching
-CUDA build of PyTorch for you (a large download the first time; set
-`SEGCRAFT_CPU_ONLY=1` to keep the CPU build). With `pip`, install the
+On Windows, use `.\run.bat`. When the launcher finds an NVIDIA GPU it installs the
+matching CUDA build of PyTorch for you (a large download the first time; set
+`SEGCRAFT_CPU_ONLY=1` to keep the default build). With `pip`, install the
 CUDA-enabled PyTorch wheel that matches your system first. Run `segcraft doctor`
 to confirm what Torch and CUDA can see.
 

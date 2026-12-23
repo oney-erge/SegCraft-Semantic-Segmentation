@@ -46,7 +46,7 @@ transformers = [
   "transformers>=5.5,<6",
 ]
 video = [
-  "opencv-python>=4.8,<5.1",
+  "opencv-python>=4.8,<6",
   "yt-dlp>=2024.1",
 ]
 app = [
@@ -60,7 +60,7 @@ web = [
   "torch>=2.2,<3",
   "torchvision>=0.17,<1",
   "transformers>=5.5,<6",
-  "opencv-python>=4.8,<5.1",
+  "opencv-python>=4.8,<6",
   "yt-dlp>=2024.1",
   "fastapi>=0.115,<1",
   "python-multipart>=0.0.9,<0.1",
@@ -68,12 +68,55 @@ web = [
 ]
 dev = [
   "pytest>=9.0.3,<10",
+  "httpx2>=2,<3",
   "build>=1.2,<2",
   "twine>=5.0,<8",
   "packaging>=23.2,<27",
   "docutils>=0.18.1,<0.24",
   "rich>=13,<16",
 ]
+
+# PyTorch builds for the launchers and CI. The PyPI wheel is CPU-only on Windows and carries CUDA on Linux,
+# so each group takes torch from the PyTorch index of one build instead. The versions live in uv.lock like
+# every other dependency: a combination an index does not have cannot be locked. The launcher picks the
+# newest cuNNN group the NVIDIA driver supports; to support another one, add its group, source and index.
+[dependency-groups]
+cpu = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
+cu126 = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
+cu130 = ["torch>=2.2,<3", "torchvision>=0.17,<1"]
+
+[tool.uv]
+conflicts = [
+  [{ extra = "torch" }, { group = "cpu" }, { group = "cu126" }, { group = "cu130" }],
+  [{ extra = "web" }, { group = "cpu" }, { group = "cu126" }, { group = "cu130" }],
+]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cpu", group = "cpu" },
+  { index = "pytorch-cu126", group = "cu126" },
+  { index = "pytorch-cu130", group = "cu130" },
+]
+torchvision = [
+  { index = "pytorch-cpu", group = "cpu" },
+  { index = "pytorch-cu126", group = "cu126" },
+  { index = "pytorch-cu130", group = "cu130" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 [project.scripts]
 segcraft = "segcraft.cli.main:main"
