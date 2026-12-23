@@ -19,13 +19,13 @@ import torch
 from torch import nn
 
 from segcraft.errors import ModelError
-from segcraft.models import networks
+from segcraft.models import networks, prompted
 from segcraft.models.catalog import catalog, default_model, license_of
+from segcraft.models.names import background_of, label_name
 
 FORMAT = 1
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
-BACKGROUND_NAMES = {"background", "bg", "void", "unlabeled"}
 
 
 @dataclass(frozen=True)
@@ -44,8 +44,7 @@ class ModelInfo:
 
     @property
     def background(self) -> int | None:
-        """The class that means "nothing here". It is not painted."""
-        return 0 if self.classes[0] in BACKGROUND_NAMES else None
+        return background_of(self.classes)
 
     def working_size(self, height: int, width: int) -> tuple[int, int]:
         """The size an image is resized to. Its shape is kept, so nothing gets stretched."""
@@ -126,6 +125,13 @@ def load_model(
     return model
 
 
+def takes_class_names(name: str) -> bool:
+    """True for a model that looks for the classes it is given, instead of knowing its own."""
+    if Path(name).is_file():
+        return False
+    return networks.describe(catalog().get(name, {}).get("weights", name), None)["library"] == "prompted"
+
+
 def read_training_state(path: str | Path) -> tuple[Model, dict[str, Any]]:
     """Open a last.pt file to continue its training."""
     if not Path(path).is_file():
@@ -159,8 +165,8 @@ def _read(path: Path) -> tuple[Model, dict[str, Any] | None]:
 
 
 def _with_classes(model: Model, classes: Sequence[str]) -> Model:
-    wanted = [networks.label_name(item) for item in classes]
-    if not wanted or wanted == [networks.label_name(item) for item in model.info.classes]:
+    wanted = [label_name(item) for item in classes]
+    if not wanted or wanted == [label_name(item) for item in model.info.classes]:
         return model
     network = networks.build(model.info.network, list(classes))
     untrained = networks.copy_matching(network, model.network.state_dict())
@@ -180,7 +186,7 @@ def _from_source(name: str, classes: Sequence[str], encoder: str | None, pretrai
     size, multiple, mean, std = _preparation(weights, spec)
 
     if pretrained:
-        network, names = networks.pretrained(weights, spec)
+        network, names = networks.pretrained(weights, spec, classes)
         untrained = [] if names else [part for part in network.state_dict() if not part.startswith("inner.encoder.")]
         if not names and not classes:
             raise ModelError(
@@ -210,6 +216,8 @@ def _from_source(name: str, classes: Sequence[str], encoder: str | None, pretrai
 
 def _preparation(weights: str, spec: dict[str, Any]) -> tuple[tuple[int, int], int, tuple, tuple]:
     """Image size, size multiple, mean and standard deviation the published weights expect."""
+    if spec["library"] == "prompted":
+        return (prompted.SIZE, prompted.SIZE), 32, IMAGENET_MEAN, IMAGENET_STD
     if spec["library"] == "torchvision":
         return (520, 520), 8, IMAGENET_MEAN, IMAGENET_STD
     if spec["library"] == "smp":

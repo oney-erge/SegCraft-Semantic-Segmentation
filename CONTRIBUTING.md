@@ -5,7 +5,7 @@
 ```bash
 git clone https://github.com/oney-erge/SegCraft-Semantic-Segmentation.git
 cd SegCraft-Semantic-Segmentation
-uv sync --frozen --extra web --extra smp --extra dev --group cpu
+uv sync --frozen --all-extras --group cpu
 ```
 
 Use `--group cu130` or `--group cu126` with an NVIDIA GPU. With pip: `pip install -e ".[web,smp,dev]"`.
@@ -22,6 +22,7 @@ training, also run it once on a real image and look at the result.
 
 If you change packaging, run `uv lock --check` and `uv build`. If you change a launcher, run `bash -n run.sh run.command`
 and, on Windows, `powershell -NoProfile -File scripts/test-launcher-helpers.ps1`. CI runs all of this too.
+When a change is about speed, run `python scripts/benchmark.py VIDEO` before and after it.
 
 ## What makes a change easy to accept
 

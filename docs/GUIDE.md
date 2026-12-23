@@ -5,6 +5,8 @@
 ```bash
 pip install segcraft            # command line and Python
 pip install "segcraft[web]"     # also the browser app
+pip install "segcraft[mcp]"     # also use from AI assistants
+pip install "segcraft[export]"  # also export to ONNX
 pip install "segcraft[smp]"     # also U-Net, FPN and other architectures from segmentation-models-pytorch
 ```
 
@@ -51,7 +53,8 @@ The first run downloads the model. Results go to `outputs/<name of the input>`:
 | `comparison.mp4` | the original beside the result |
 | `summary.json` | classes with their share of the pixels, average confidence and color; speed; model and license |
 
-For video, masks are written only with `--save-masks`, because there is one file per frame.
+For video, masks are written only with `--save-masks`, because there is one file per frame. Each frame is segmented by
+itself, so an area where two classes look alike, e.g. road and pavement, can switch between them from frame to frame.
 
 Add `--json` to any command to get the summary on standard output and nothing else. A failed command exits with 2 and
 says what to do next; with `--json` the same comes as `code`, `message` and `hint`.
@@ -97,6 +100,99 @@ by their union, averaged over the classes that occur. `evaluate` also lists prec
 
 If the GPU runs out of memory, use a smaller `--batch-size`.
 
+## Draft masks from class names
+
+`any-class` looks for what you name, without training. Use it to get a first version of the masks, correct them, and
+train a model on the corrected ones.
+
+```bash
+segcraft predict data/images --model any-class --classes background,crack,pothole --output drafts
+segcraft train --images data/images --masks drafts/masks --classes background,crack,pothole
+```
+
+The first class has to be `background`, because most pixels will belong to nothing that you named. Short, common names
+work best: "crack", not "longitudinal surface defect". Look at `drafts/overlays` before you use the masks. A training
+learns the mistakes in them, and a score against drafts says how well the model copies the drafts, not how good it is.
+To correct a mask, use an editor or a labeling tool that keeps the pixel values.
+
+How good the drafts are depends on how common the thing is. Measured as overlap with the labels (IoU, mean over the
+classes):
+
+| Test pictures | `any-class` | CLIPSeg at its best threshold |
+|---|---|---|
+| 9 photos from Pascal VOC with 10 classes, 13 names given | 0.92 | 0.75 |
+| 16 endoscopy pictures from Kvasir-SEG, "polyp" | 0.28 | not better on the 8 it was run on (0.26) |
+
+These are small tests that show the difference between common and special things, not a benchmark.
+
+The model finds boxes with Grounding DINO and turns them into masks with SAM 2.1 (both Apache-2.0, 875 MB together). It
+takes about 15 seconds per image on a CPU. It cannot be trained or exported.
+
+## Compare models
+
+```bash
+segcraft compare outputs/train/model.pt outputs/other/model.pt --images data/test/images --masks data/test/masks
+segcraft compare everyday scenes --images data/test/images --masks data/test/masks --classes background,person
+```
+
+Every model is scored on the same images at its own image size. The table shows mean IoU, images per second, size and
+whether commercial use is allowed. `summary.json` adds the scores per class, and `sheet.jpg` shows the labels and each
+model's result for four of the images.
+
+`--classes` names the ids in your masks. A model with other classes is matched by name: what it calls `person` is scored
+against your `person`, and everything you did not label counts as background. That tells you whether a trained model
+is good enough before you label and train. `evaluate` takes `--classes` for the same reason.
+
+The speed includes reading the images, and leaves out the first batch because the model is still warming up.
+
+## Export to ONNX
+
+```bash
+segcraft export outputs/train/model.pt
+```
+
+This writes `model.onnx` next to the model, for programs without PyTorch. The image preparation is inside the file:
+
+| | Name | Type | Shape |
+|---|---|---|---|
+| Input | `images` | uint8, RGB | 1, height, width, 3 |
+| Output | `classes` | uint8 class id | 1, height, width |
+| Output | `confidence` | float32, 0 to 1 | 1, height, width |
+
+```python
+import json
+import onnxruntime
+
+session = onnxruntime.InferenceSession("model.onnx")
+names = json.loads(session.get_modelmeta().custom_metadata_map["class_names"])
+height, width = session.get_inputs()[0].shape[1:3]
+classes, confidence = session.run(None, {"images": image[None]})  # image: RGB, uint8, height x width
+```
+
+The height and width are fixed. Choose them with `--size` for models that work at any size. `keep_shape` in the metadata
+says how to bring a picture to that size: `resize`, or `scale to fit, pad right and bottom with black`.
+
+SegCraft runs every exported file once and compares it with the original. A file that gives other classes is not kept.
+
+## Use it from an AI assistant
+
+`segcraft mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. An assistant can check a dataset,
+start a training, compare models and look at the results, with the same functions that the command line uses.
+
+```bash
+claude mcp add segcraft -- segcraft mcp
+```
+
+For other programs that start MCP servers:
+
+```json
+{ "mcpServers": { "segcraft": { "command": "segcraft", "args": ["mcp"] } } }
+```
+
+Work that takes long becomes a job: the assistant gets an id, follows the progress and can stop it. One job runs at a
+time. Results go to `outputs/agent/<job>` in the folder where the server was started. The server can read any image or
+folder that the assistant names, like the command line can, and it writes only into its own job folders.
+
 ## The browser app
 
 ```bash
@@ -121,7 +217,7 @@ model = segcraft.load_model(trained["files"]["model"])
 mask = model.predict(image)  # a NumPy RGB image in, one class id per pixel out
 ```
 
-`evaluate`, `check_data` and `list_models` work the same way. Errors are `segcraft.SegCraftError` with `code`,
+`evaluate`, `compare`, `export`, `check_data` and `list_models` work the same way. Errors are `segcraft.SegCraftError` with `code`,
 `message` and `hint`. Every function that takes long accepts `on_progress`, which gets a dictionary with `stage`,
 `done`, `total` and `percent`, and `should_stop`, which stops the work when it returns true.
 

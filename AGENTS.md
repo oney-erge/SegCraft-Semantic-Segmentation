@@ -3,7 +3,7 @@
 ## Project
 
 SegCraft labels every pixel of images and videos with a trained model, and trains a model on a user's own images. The
-command line, the Python API and the browser app are thin layers over the same functions in `src/segcraft/api.py`.
+command line, the Python API, the browser app and the MCP server are thin layers over the same functions in `src/segcraft/api.py`.
 
 `docs/ARCHITECTURE.md` says which file owns which question, and why. `docs/GUIDE.md` is the user reference.
 `docs/ROADMAP.md` has the direction and what is next.
@@ -11,7 +11,7 @@ command line, the Python API and the browser app are thin layers over the same f
 ## Commands
 
 ```bash
-uv sync --frozen --extra web --extra smp --extra dev --group cpu   # or --group cu130 / cu126 with an NVIDIA GPU
+uv sync --frozen --all-extras --group cpu   # or --group cu130 / cu126 with an NVIDIA GPU
 uv run --no-sync pytest
 uv run --no-sync segcraft doctor
 ```
@@ -49,6 +49,7 @@ Fix a problem in the file that owns it, for every case it covers.
 | Text only | paths and links exist; `git diff --check` |
 | Code | the test file next to the change, then `pytest` |
 | Engine, networks, video, training | also one real run on a GPU, and look at the output |
+| MCP server | `tests/test_mcp_server.py`, and one conversation through a real client |
 | Browser page | open it, run a picture and a video, stop one job; check light, dark and a narrow window |
 | Packaging | `uv lock --check`, `uv build`, `uvx twine check dist/*`, then install the wheel elsewhere and use it |
 | Launchers | PowerShell parsing, `bash -n run.sh run.command`, `scripts/test-launcher-helpers.ps1`, `docker compose config` |

@@ -18,6 +18,12 @@ carry over; the table below shows the replacements.
 - The browser app takes pictures as well as video, compares before and after with a slider, lists the models you trained,
   and keeps a list of recent results.
 - `--json` for every command, with one format for errors.
+- `--model any-class --classes background,crack` finds what you name without training, for a first version of the masks.
+- `segcraft compare` scores several models on the same labeled images, with speed, size, license and example pictures.
+- `segcraft export` writes an ONNX file with the image preparation inside, and checks it against the original.
+- `segcraft mcp` lets an AI assistant check data, train, predict and compare (Model Context Protocol).
+- A notebook that trains on a public set of microscope images, and `scripts/benchmark.py`, which measures frames per second.
+- `evaluate` and `compare` match classes by name, so a trained model can be scored on labels with other classes.
 
 ### Changed
 - The default model is EoMT (MIT license, 133 everyday classes). The SegFormer models that 0.1 used by default are
@@ -25,7 +31,7 @@ carry over; the table below shows the replacements.
 - Videos are written as H.264, so they play in browsers, and keep the sound of the source.
 - Prediction runs in batches and keeps pixels on the GPU, with reading and encoding in the background.
 - `pip install segcraft` installs everything needed to predict and train. The extras `torch`, `transformers`, `video` and
-  `app` are gone; `web` and `smp` remain.
+  `app` are gone; `web` and `smp` remain, and `export` and `mcp` are new.
 - A failed command exits with 2 and says what to do next.
 
 | 0.1 | 0.2 |

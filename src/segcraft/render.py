@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import colorsys
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
@@ -43,6 +44,32 @@ def paint(images: torch.Tensor, masks: torch.Tensor, colors: np.ndarray, alpha: 
     if background is not None:
         strength = strength.masked_fill(ids == background, 0)
     return torch.lerp(images.float(), lookup[ids].float(), strength[..., None]).round().to(torch.uint8)
+
+
+def draw_sheet(columns: dict[str, Sequence[np.ndarray]], path: Path) -> None:
+    """Put pictures side by side, one titled column per entry. Pictures in the same row have the same size."""
+    from PIL import Image, ImageDraw
+
+    gap, title = 6, 26
+    rows = list(zip(*columns.values()))
+    widths = [max(picture.shape[1] for picture in column) for column in columns.values()]
+    heights = [row[0].shape[0] for row in rows]
+    size = (sum(widths) + gap * (len(widths) + 1), title + sum(heights) + gap * (len(heights) + 1))
+    sheet = Image.new("RGB", size, (255, 255, 255))
+    draw = ImageDraw.Draw(sheet)
+    left = gap
+    for index, (name, width) in enumerate(zip(columns, widths)):
+        font = _font(15)
+        while font.getlength(name) > width and len(name) > 4:  # a long path keeps its end, which tells models apart
+            name = "..." + name.removeprefix("...")[1:]
+        draw.text((left, gap), name, fill=(20, 20, 20), font=font)
+        top = title + gap
+        for row, height in zip(rows, heights):
+            sheet.paste(Image.fromarray(row[index]), (left, top))
+            top += height + gap
+        left += width + gap
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(path, quality=92)
 
 
 def draw_panel(image: np.ndarray, rows: Sequence[dict[str, Any]], colors: np.ndarray, display: DisplayConfig) -> None:

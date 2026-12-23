@@ -54,6 +54,10 @@ class Jobs:
             self._save(job_id, {"id": job_id, "title": title, "created": created, "status": "queued"})
             return job_id
 
+    def start(self, job_id: str, work: Work) -> None:
+        """Do the work in the background."""
+        threading.Thread(target=self.run, args=(job_id, work), daemon=True).start()
+
     def run(self, job_id: str, work: Work) -> None:
         """Do the work and record how it ended. Never raises."""
         output = self.folder(job_id) / "output"

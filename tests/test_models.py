@@ -4,7 +4,7 @@ import torch
 from conftest import CLASSES, draw_scene
 
 from segcraft.errors import ModelError
-from segcraft.models import Model, list_models, load_model, networks
+from segcraft.models import Model, label_name, list_models, load_model, networks
 from segcraft.models.catalog import catalog, default_model
 from segcraft.models.model import read_training_state
 
@@ -133,7 +133,7 @@ def test_a_fixed_size_cannot_be_changed(tiny_model, tmp_path):
     [("traffic light", "traffic_light"), ("__background__", "background"), ("building, edifice", "building"), ("wall-other-merged", "wall")],
 )
 def test_labels_are_spelled_one_way(label, name):
-    assert networks.label_name(label) == name
+    assert label_name(label) == name
 
 
 def test_the_loss_ignores_unlabeled_pixels(tiny_model):

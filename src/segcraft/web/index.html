@@ -34,7 +34,7 @@
   .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 16px; }
   .field { display: grid; gap: 4px; align-content: start; font-weight: 600; font-size: 14px; }
   .field .quiet { font-weight: 400; }
-  input[type=url], input[type=number], select { font: inherit; font-weight: 400; color: inherit; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; width: 100%; }
+  input[type=url], input[type=text], input[type=number], select { font: inherit; font-weight: 400; color: inherit; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; width: 100%; }
   button, .button { font: inherit; font-weight: 600; border: 1px solid var(--line); border-radius: 6px; padding: 9px 16px; background: transparent; color: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
   button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   button:disabled { opacity: .5; cursor: default; }
@@ -79,6 +79,10 @@
       <label class="field">Model
         <select id="model" name="model"></select>
         <span id="about" class="quiet"></span>
+      </label>
+      <label id="names" class="field" hidden>What to look for
+        <input id="classes_wanted" type="text" placeholder="crack, pothole">
+        <span class="quiet">One or more names, separated by commas</span>
       </label>
       <label class="field">Stop after (seconds of video)
         <input type="number" name="max_seconds" min="1" step="1" value="20" placeholder="whole video">
@@ -160,6 +164,8 @@ function describeModel() {
   if (!model) return;
   const use = model.commercial === true ? `${model.license} weights, commercial use allowed.` : model.commercial === false ? 'Weights for research only.' : '';
   $('about').textContent = `${model.about}. ${use}`;
+  $('names').hidden = !model.asks_for_classes;
+  $('classes_wanted').required = !!model.asks_for_classes;
 }
 
 $('form').addEventListener('submit', async event => {
@@ -169,6 +175,7 @@ $('form').addEventListener('submit', async event => {
   const data = new FormData($('form'));
   for (const name of ['max_seconds', 'every']) if (!data.get(name)) data.delete(name);
   if (!$('files').files.length) data.delete('uploads');
+  if (!$('names').hidden) data.set('classes', `background,${$('classes_wanted').value}`);
   try {
     const { id } = await ask('/api/jobs', { method: 'POST', body: data });
     open(id);

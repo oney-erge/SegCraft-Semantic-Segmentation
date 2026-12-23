@@ -1,3 +1,5 @@
+import ast
+import inspect
 import json
 import re
 import shlex
@@ -8,6 +10,7 @@ import yaml
 from conftest import CLASSES, draw_scene
 from PIL import Image
 
+import segcraft
 from segcraft import __version__
 from segcraft.cli.main import COMMANDS, build_parser, main
 from segcraft.config import Config
@@ -34,6 +37,19 @@ def test_train_then_evaluate_from_the_command_line(tiny_model, scenes, tmp_path,
     assert "Best score" in printed.out and "Epoch 1/1" in printed.err
     assert main(["evaluate", *shared, "--model", "outputs/train/model.pt", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["images"] == 6
+
+
+def test_compare_and_export_from_the_command_line(tiny_model, scenes, tmp_path, monkeypatch, capsys):
+    pytest.importorskip("onnxruntime")
+    monkeypatch.chdir(tmp_path)
+    images, masks = scenes(3)
+    for name in ("one.pt", "two.pt"):
+        tiny_model().save(tmp_path / name)
+    assert main(["compare", "one.pt", "two.pt", "--images", str(images), "--masks", str(masks), "--device", "cpu"]) == 0
+    printed = capsys.readouterr().out
+    assert "one.pt" in printed and "two.pt" in printed and "sheet:" in printed
+    assert main(["export", "one.pt"]) == 0
+    assert "Checked against the original: 100" in capsys.readouterr().out and (tmp_path / "one.onnx").is_file()
 
 
 def test_failures_have_an_exit_code_a_reason_and_a_next_step(capsys):
@@ -115,7 +131,7 @@ def documented_commands():
                     yield pytest.param(line.split(" #")[0], id=f"{path.name}: {line[:60]}")
 
 
-@pytest.mark.parametrize("line", documented_commands())
+@pytest.mark.parametrize("line", list(documented_commands()))
 def test_every_command_in_the_docs_is_valid(line):
     arguments = shlex.split(line)[1:]
     if arguments[0] == "web":
@@ -124,6 +140,29 @@ def test_every_command_in_the_docs_is_valid(line):
         web_parser().parse_args(arguments[1:])
     else:
         build_parser().parse_args(arguments)
+
+
+def python_examples():
+    for path in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]:
+        for number, block in enumerate(re.findall(r"```python\n(.*?)```", path.read_text(encoding="utf-8"), re.DOTALL), 1):
+            yield pytest.param(block, id=f"{path.name} {number}")
+    for path in sorted((ROOT / "notebooks").glob("*.ipynb")):
+        cells = ["".join(cell["source"]) for cell in json.loads(path.read_text(encoding="utf-8"))["cells"] if cell["cell_type"] == "code"]
+        yield pytest.param("\n".join(cell for cell in cells if not cell.startswith("%")), id=path.name)
+
+
+@pytest.mark.parametrize("source", list(python_examples()))
+def test_every_python_example_calls_functions_that_exist(source):
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and ast.unparse(node.func.value) == "segcraft":
+            function = getattr(segcraft, node.func.attr)
+            inspect.signature(function).bind(*node.args, **{word.arg: word.value for word in node.keywords})
+
+
+def test_the_readme_has_no_links_that_only_work_on_github():
+    """PyPI shows the same text, and there a link to docs/GUIDE.md leads nowhere."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert not re.findall(r'\]\((?!https:|#)[^)]*\)|(?:href|src)="(?!https:|#)[^"]*"', readme)
 
 
 def test_every_command_is_documented():

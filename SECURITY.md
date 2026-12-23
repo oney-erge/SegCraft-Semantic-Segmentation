@@ -21,6 +21,9 @@ server binds to `0.0.0.0`, so changing that host mapping changes the security bo
   your images, videos or results.
 - **Model files.** Files written by `segcraft train` are opened with PyTorch's `weights_only` mode,
   which does not run code from the file.
+- **AI assistants.** `segcraft mcp` lets the program that started it read any image, video or folder you can read, and
+  start jobs on your GPU. It writes only into its own job folders. Pictures the assistant looks at are sent to whatever
+  service runs that assistant.
 - **Settings.** A YAML file can name any path the process can read or write. Only use files you trust.
 
 Results are written to the output folder. They contain your images, so handle them like the input.

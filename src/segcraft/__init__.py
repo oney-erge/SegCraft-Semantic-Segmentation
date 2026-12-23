@@ -2,7 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version as _version
 
-from segcraft.api import check_data, evaluate, predict, train
+from segcraft.api import check_data, compare, evaluate, export, predict, train
 from segcraft.config import Config, load_config
 from segcraft.errors import SegCraftError
 
@@ -16,7 +16,9 @@ __all__ = [
     "SegCraftError",
     "__version__",
     "check_data",
+    "compare",
     "evaluate",
+    "export",
     "list_models",
     "load_config",
     "load_model",

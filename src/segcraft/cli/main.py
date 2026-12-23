@@ -19,6 +19,7 @@ EPILOG = """examples:
   segcraft predict drive.mp4 --max-seconds 10
   segcraft train --images data/images --masks data/masks --classes background,crack
   segcraft predict new_photos/ --model outputs/train/model.pt
+  segcraft compare outputs/train/model.pt outputs/other/model.pt --images test/images --masks test/masks
 """
 
 
@@ -44,18 +45,20 @@ def build_parser() -> argparse.ArgumentParser:
     using.add_argument("--device", metavar="DEVICE", help="auto (default), cpu or cuda")
     using.add_argument("--size", type=_size, metavar="HxW", help="size the model works at, for example 512x512")
 
-    labeled = argparse.ArgumentParser(add_help=False)
+    named = argparse.ArgumentParser(add_help=False)
+    named.add_argument("--classes", type=_classes, metavar="A,B,C", help="class names starting with id 0, or a text file")
+
+    labeled = argparse.ArgumentParser(add_help=False, parents=[named])
     labeled.add_argument("--images", type=Path, metavar="FOLDER", help="images")
     labeled.add_argument("--masks", type=Path, metavar="FOLDER", help="masks with the same file names, one class id per pixel")
 
-    predict = commands.add_parser("predict", parents=[using, common], help="label images or a video")
+    predict = commands.add_parser("predict", parents=[using, named, common], help="label images or a video")
     predict.add_argument("source", help="an image, a folder of images, a video, or a video link")
     predict.add_argument("--max-seconds", type=float, metavar="N", help="stop after N seconds of video")
     predict.add_argument("--every", type=int, metavar="N", help="use every Nth video frame")
     predict.add_argument("--save-masks", action=argparse.BooleanOptionalAction, default=None, help="write class ids as PNG")
 
     train = commands.add_parser("train", parents=[labeled, using, common], help="train on your own images and masks")
-    train.add_argument("--classes", type=_classes, metavar="A,B,C", help="class names starting with id 0, or a text file")
     train.add_argument("--val-images", type=Path, metavar="FOLDER", help="images to score on (default: a fifth of --images)")
     train.add_argument("--val-masks", type=Path, metavar="FOLDER", help="masks for --val-images")
     train.add_argument("--epochs", type=int, metavar="N", help="passes over the images (default: 30)")
@@ -65,14 +68,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("evaluate", parents=[labeled, using, common], help="score a model against labeled images")
 
-    check = commands.add_parser("check", parents=[labeled, common], help="find mistakes in labeled data before training")
-    check.add_argument("--classes", type=_classes, metavar="A,B,C", help="class names starting with id 0, or a text file")
+    commands.add_parser("check", parents=[labeled, common], help="find mistakes in labeled data before training")
+
+    compare = commands.add_parser("compare", parents=[labeled, common], help="score several models on the same labeled images")
+    compare.add_argument("models", nargs="+", metavar="MODEL", help="names from `segcraft models`, model files, or Hugging Face ids")
+    compare.add_argument("--output", type=Path, metavar="FOLDER", help="where the results go")
+    compare.add_argument("--device", metavar="DEVICE", help="auto (default), cpu or cuda")
+
+    export = commands.add_parser("export", parents=[common], help="write a model as an ONNX file for other programs")
+    export.add_argument("model", metavar="MODEL", help="a model file, or a name from `segcraft models`")
+    export.add_argument("--output", type=Path, metavar="FILE", help="the ONNX file (default: next to the model file)")
+    export.add_argument("--size", type=_size, metavar="HxW", help="size of the pictures the file will accept")
 
     listing = commands.add_parser("models", help="list the trained models")
     listing.add_argument("--json", action="store_true", help="print as JSON")
     commands.add_parser("config", parents=[common], help="print every setting and its value as YAML")
     doctor = commands.add_parser("doctor", help="show versions and whether a GPU can be used")
     doctor.add_argument("--json", action="store_true", help="print as JSON")
+    commands.add_parser("mcp", help="let an AI agent use SegCraft (Model Context Protocol)")
     web = commands.add_parser("web", help="open SegCraft in the browser")
     web.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     return parser
@@ -107,6 +120,7 @@ def _predict(args: argparse.Namespace) -> int:
         args,
         api.predict,
         args.source,
+        classes=args.classes,
         max_seconds=args.max_seconds,
         every=args.every,
         save_masks=args.save_masks,
@@ -146,10 +160,36 @@ def _train(args: argparse.Namespace) -> int:
 
 
 def _evaluate(args: argparse.Namespace) -> int:
-    summary = _run(args, api.evaluate, args.images, args.masks, **_using(args))
+    summary = _run(args, api.evaluate, args.images, args.masks, classes=args.classes, **_using(args))
     if not args.json:
         print(f"{summary['miou']:.3f} mIoU and {summary['pixel_accuracy']:.1%} of pixels right on {summary['images']} images")
         _print_classes(summary["classes"], "iou", " IoU")
+        _print_end(summary)
+    return 0
+
+
+def _compare(args: argparse.Namespace) -> int:
+    options = {"classes": args.classes, "output": args.output, "device": args.device}
+    summary = _run(args, api.compare, args.models, args.images, args.masks, **options)
+    if not args.json:
+        rows = summary["models"]
+        wide = max(len(row["name"]) for row in rows)
+        print(f"{'model'.ljust(wide)}   mIoU  images/s      MB  commercial use")
+        for row in rows:
+            score = "    -" if row["miou"] is None else f"{row['miou']:.3f}"
+            speed = "-" if row["per_second"] is None else f"{row['per_second']:.1f}"
+            use = {True: "yes", False: "no", None: "check"}[row.get("commercial")]
+            print(f"{row['name'].ljust(wide)}  {score}  {speed.rjust(8)}  {row['megabytes']:6.0f}  {use}")
+        _print_files(summary)
+    return 0
+
+
+def _export(args: argparse.Namespace) -> int:
+    summary = _run(args, api.export, args.model, output=args.output, image_size=args.size)
+    if not args.json:
+        height, width = summary["input"]["shape"][1:3]
+        print(f"Takes {width}x{height} RGB pixels ({summary['resize']}) and gives a class id and a confidence for each.")
+        print(f"Checked against the original: {summary['same_pixels']:.2%} of the pixels get the same class.")
         _print_end(summary)
     return 0
 
@@ -198,14 +238,23 @@ def _doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mcp(args: argparse.Namespace) -> int:
+    from segcraft.mcp_server import serve
+
+    return serve()
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "predict": _predict,
     "train": _train,
     "evaluate": _evaluate,
+    "compare": _compare,
+    "export": _export,
     "check": _check,
     "models": _models,
     "config": _config,
     "doctor": _doctor,
+    "mcp": _mcp,
 }
 
 
@@ -280,9 +329,13 @@ def _print_classes(rows: list[dict[str, Any]], key: str, unit: str) -> None:
         print(f"  {row['name'].ljust(wide)}  {value}")
 
 
-def _print_end(summary: dict[str, Any]) -> None:
+def _print_files(summary: dict[str, Any]) -> None:
     for name, path in summary["files"].items():
         print(f"{name}: {path}")
+
+
+def _print_end(summary: dict[str, Any]) -> None:
+    _print_files(summary)
     model = summary["model"]
     if model.get("commercial") is False:
         print(f"License: these weights are for research only ({model['license']}).")

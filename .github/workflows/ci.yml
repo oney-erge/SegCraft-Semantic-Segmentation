@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - run: uv sync --frozen --extra web --extra smp --extra dev --group cpu
+      - run: uv sync --frozen --all-extras --group cpu
       - run: uv run --frozen --no-sync pytest
       - name: Every locked CUDA build can be installed here
         shell: bash
