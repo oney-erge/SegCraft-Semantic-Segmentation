@@ -9,7 +9,7 @@ def test_webapp_homepage_loads():
     from fastapi.testclient import TestClient
     from segcraft.webapp import create_app
 
-    client = TestClient(create_app())
+    client = TestClient(create_app(), base_url="http://127.0.0.1:8000")
     response = client.get("/")
 
     assert response.status_code == 200
@@ -28,7 +28,7 @@ def test_webapp_health_reports_ready():
 
     from segcraft.webapp import create_app
 
-    response = TestClient(create_app()).get("/health")
+    response = TestClient(create_app(), base_url="http://127.0.0.1:8000").get("/health")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "service": "segcraft"}
@@ -38,7 +38,7 @@ def test_webapp_runtime_endpoint_loads():
     from fastapi.testclient import TestClient
     from segcraft.webapp import create_app
 
-    client = TestClient(create_app())
+    client = TestClient(create_app(), base_url="http://127.0.0.1:8000")
     response = client.get("/runtime")
 
     assert response.status_code == 200
@@ -52,7 +52,7 @@ def test_webapp_cancel_unknown_job_returns_404():
     from fastapi.testclient import TestClient
     from segcraft.webapp import create_app
 
-    client = TestClient(create_app())
+    client = TestClient(create_app(), base_url="http://127.0.0.1:8000")
     response = client.post("/jobs/missing/cancel")
 
     assert response.status_code == 404
@@ -66,7 +66,7 @@ def test_webapp_cancel_marks_running_job():
         JOBS.clear()
         JOBS["abc123"] = {"id": "abc123", "status": "running", "output_dir": "outputs/test"}
 
-    client = TestClient(create_app())
+    client = TestClient(create_app(), base_url="http://127.0.0.1:8000")
     response = client.post("/jobs/abc123/cancel")
 
     assert response.status_code == 200
@@ -83,7 +83,7 @@ def test_webapp_cancel_leaves_completed_job_completed():
         JOBS.clear()
         JOBS["done"] = {"id": "done", "status": "completed", "output_dir": "outputs/test"}
 
-    client = TestClient(create_app())
+    client = TestClient(create_app(), base_url="http://127.0.0.1:8000")
     response = client.post("/jobs/done/cancel")
 
     assert response.status_code == 200
@@ -156,7 +156,7 @@ def test_cancel_accepted_before_failure_is_committed_wins(tmp_path, monkeypatch)
         webapp.JOBS.clear()
         webapp._set_job(job_id, id=job_id, status="queued", cancel_requested=False,
                         output_dir=str(output), _persistent=True)
-    client = TestClient(webapp.create_app())
+    client = TestClient(webapp.create_app(), base_url="http://127.0.0.1:8000")
     monkeypatch.setattr(webapp, "_job_config", lambda _params, _input: {})
 
     def predict(*_args, **_kwargs):
@@ -194,7 +194,7 @@ def test_cancel_accepted_before_failure_is_committed_wins(tmp_path, monkeypatch)
     with webapp.JOBS_LOCK:
         webapp.JOBS.clear()
         webapp.RECOVERED_ROOTS.clear()
-    restarted = TestClient(webapp.create_app()).get(f"/jobs/{job_id}")
+    restarted = TestClient(webapp.create_app(), base_url="http://127.0.0.1:8000").get(f"/jobs/{job_id}")
     assert restarted.status_code == 200
     assert restarted.json()["status"] == "canceled"
 
@@ -237,7 +237,7 @@ def test_partial_artifact_is_not_offered_or_served(tmp_path, monkeypatch):
     with webapp.JOBS_LOCK:
         webapp.JOBS.clear()
         webapp.JOBS["job1"] = {"id": "job1", "status": "running", "output_dir": str(tmp_path)}
-    client = TestClient(webapp.create_app())
+    client = TestClient(webapp.create_app(), base_url="http://127.0.0.1:8000")
     assert client.get("/jobs/job1").json()["downloads"] == {}
     assert client.get("/jobs/job1/download/overlay.mp4").status_code == 404
     webapp._finish_job("job1", {"frames_processed": 3})
@@ -307,7 +307,7 @@ def test_a_second_web_submission_is_rejected_while_prediction_is_running(tmp_pat
     monkeypatch.setattr(webapp, "run_prediction", predict)
     with webapp.JOBS_LOCK:
         webapp.JOBS.clear()
-    client = TestClient(webapp.create_app())
+    client = TestClient(webapp.create_app(), base_url="http://127.0.0.1:8000")
     responses = []
 
     def submit():
@@ -361,7 +361,7 @@ def test_accepted_cancel_survives_final_state_storage_failure(tmp_path, monkeypa
         webapp.JOBS.clear()
         webapp._set_job(job_id, id=job_id, status="running", cancel_requested=False,
                         output_dir=str(output), _persistent=True)
-    client = TestClient(webapp.create_app())
+    client = TestClient(webapp.create_app(), base_url="http://127.0.0.1:8000")
     assert client.post(f"/jobs/{job_id}/cancel").json()["status"] == "canceling"
     original_write = webapp._write_job_manifest
 
@@ -460,3 +460,37 @@ def test_explicit_busy_port_exits_with_a_clear_message(monkeypatch):
 
     assert "Port 8000 is already in use" in str(exit_info.value)
     assert "--port 8001" in str(exit_info.value)
+
+
+def _client():
+    from fastapi.testclient import TestClient
+    from segcraft.webapp import create_app
+
+    return TestClient(create_app(), base_url="http://127.0.0.1:8000")
+
+
+@pytest.mark.parametrize("url", ["--version", "-o/tmp/x", "file:///etc/passwd", "youtube.com/watch?v=1", "http://"])
+def test_webapp_rejects_a_video_url_that_is_not_http(url, tmp_path, monkeypatch):
+    monkeypatch.setattr("segcraft.webapp.DEFAULT_WORK_DIR", tmp_path)
+    response = _client().post("/jobs", data={"youtube_url": url})
+
+    assert response.status_code == 400
+    assert "https://" in response.json()["detail"]
+    assert not (tmp_path / "jobs").exists()
+
+
+def test_webapp_refuses_requests_made_by_another_website():
+    client = _client()
+
+    assert client.post("/jobs", headers={"origin": "https://example.com"}).status_code == 403
+    assert client.get("/", headers={"host": "attacker.example:8000"}).status_code == 403
+    assert client.post("/jobs/missing/cancel", headers={"origin": "http://127.0.0.1:8000"}).status_code == 404
+
+
+def test_webapp_accepts_its_own_address_when_served_on_the_network(monkeypatch):
+    monkeypatch.setenv("SEGCRAFT_HOST", "0.0.0.0")
+    client = _client()
+
+    assert client.get("/health", headers={"host": "gpu-box:8000"}).status_code == 200
+    headers = {"host": "gpu-box:8000", "origin": "https://example.com"}
+    assert client.post("/jobs", headers=headers).status_code == 403

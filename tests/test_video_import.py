@@ -143,6 +143,23 @@ def test_download_youtube_writes_metadata_and_populates_cache(tmp_path, monkeypa
     }
 
 
+@pytest.mark.parametrize("url", ["--version", "--config-locations=x", "file:///etc/passwd", "watch?v=1", "http://[bad"])
+def test_download_youtube_rejects_anything_but_a_web_url(url, tmp_path, monkeypatch):
+    monkeypatch.setattr(video, "_run_download", lambda *a, **k: pytest.fail("yt-dlp should not run"))
+
+    with pytest.raises(ValueError, match="https://"):
+        video.download_youtube(url, tmp_path / "youtube.mp4")
+
+
+def test_download_youtube_ends_options_before_the_url(tmp_path, monkeypatch):
+    commands = []
+    monkeypatch.setattr(video, "_run_download", lambda command, **_: commands.append(command))
+
+    video.download_youtube(" https://example.com/video ", tmp_path / "youtube.mp4", use_cache=False)
+
+    assert commands[0][-2:] == ["--", "https://example.com/video"]
+
+
 def test_run_download_terminates_when_cancelled(monkeypatch):
     class SlowProcess:
         terminated = False

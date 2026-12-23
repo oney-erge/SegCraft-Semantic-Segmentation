@@ -1,3 +1,4 @@
+import json
 import sys
 
 import pytest
@@ -88,3 +89,25 @@ def test_cli_version_flag_reports_the_package_version(capsys):
 
     assert exit_info.value.code == 0
     assert capsys.readouterr().out.strip() == f"segcraft {segcraft.__version__}"
+
+
+@pytest.mark.parametrize(
+    ("mode", "section", "status"),
+    [("predict", "predict", "input_missing"), ("train", "train", "data_missing"), ("evaluate", "eval", "data_missing")],
+)
+def test_cli_exits_nonzero_when_nothing_ran(mode, section, status, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["segcraft", mode])
+
+    assert main() == 1
+
+    output = capsys.readouterr()
+    assert json.loads(output.out)[section]["status"] == status
+    assert status in output.err
+
+
+def test_cli_exits_zero_for_a_valid_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["segcraft", "validate"])
+
+    assert main() == 0

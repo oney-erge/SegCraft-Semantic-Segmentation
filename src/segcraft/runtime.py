@@ -139,8 +139,8 @@ def format_runtime_diagnostics(report: dict[str, Any]) -> str:
                 lines.append(f"  {name}: failed ({details.get('error', 'unknown error')})")
         if import_failures:
             lines.append(
-                'Import note: recreate the environment or run `python -m pip install --force-reinstall '
-                '"numpy>=1.26,<2" "opencv-python>=4.8,<4.12"`.'
+                "Import note: recreate the environment, or reinstall the packages above with "
+                '`python -m pip install --force-reinstall "segcraft[web]"`.'
             )
 
     torch_report = report.get("torch", {})

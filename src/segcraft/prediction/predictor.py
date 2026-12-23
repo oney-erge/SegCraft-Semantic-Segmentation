@@ -380,8 +380,8 @@ def _run_video_prediction(
             output_dir / "comparison.mp4",
             fps=fps,
             codec=codec,
-            left_label="Original dashcam",
-            right_label="Semantic segmentation overlay",
+            left_label="Original",
+            right_label="Segmentation overlay",
         )
 
     summary = {
