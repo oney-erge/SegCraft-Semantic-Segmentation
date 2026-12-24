@@ -49,7 +49,7 @@ Changelog = "https://github.com/oney-erge/SegCraft-Semantic-Segmentation/blob/ma
 web = [
   "fastapi>=0.115,<1",
   "python-multipart>=0.0.9,<0.1",
-  "uvicorn[standard]>=0.30,<1",
+  "uvicorn[standard]>=0.58.0,<1",
 ]
 smp = [
   "segmentation-models-pytorch>=0.3.3,<0.7",
